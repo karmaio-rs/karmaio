@@ -2,9 +2,6 @@
 
 A modern, fast, share-nothing asynchronous runtime for Rust, using io_uring on Linux, IOCP on Windows, and kqueue on macOS and BSDs.
 
-> **Alpha status:** This is an early release intended for evaluation and experimentation.
-> APIs and runtime behavior may change between alpha releases.
-
 ## Feature flags
 
 Heavy subsystems are opt-in via Cargo features.
@@ -32,19 +29,19 @@ The core runtime (`Runtime`, tasks, timers, `io` traits, buffers, and the platfo
 
 ```toml
 # Full public API (apps / demos).
-karmaio = { version = "0.1.0-alpha.4", features = ["full"] }
+karmaio = { version = "0.1.0", features = ["full"] }
 
 # Core runtime only.
-karmaio = "0.1.0-alpha.4"
+karmaio = "0.1.0"
 
 # Networking + attribute macros.
-karmaio = { version = "0.1.0-alpha.4", features = ["macros", "net"] }
+karmaio = { version = "0.1.0", features = ["macros", "net"] }
 
 # Filesystem + signals.
-karmaio = { version = "0.1.0-alpha.4", features = ["fs", "signal"] }
+karmaio = { version = "0.1.0", features = ["fs", "signal"] }
 
 # TCP and batteries-included Rustls TLS.
-karmaio = { version = "0.1.0-alpha.4", features = ["macros", "net", "tls"] }
+karmaio = { version = "0.1.0", features = ["macros", "net", "tls"] }
 ```
 
 ## TLS

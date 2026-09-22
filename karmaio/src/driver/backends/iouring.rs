@@ -486,7 +486,25 @@ impl IoUringBackend {
 
         let wakeup_buf = Box::pin([0u8; 8]);
         let capacity = config.capacity;
-        let uring = IoUring::builder().build(capacity as u32)?;
+
+        // Enable the setup flags that keep completion processing inside our
+        // own `io_uring_enter` calls: single issuer (only this runtime thread
+        // submits), cooperative task running, the task-run SQ flag, and
+        // submit-all so a partially filled SQ is always flushed on enter.
+        // Older kernels reject the newer flags at ring setup, so retry with
+        // a plain builder before surfacing the error.
+        let uring = {
+            let mut builder = IoUring::builder();
+            builder
+                .setup_single_issuer()
+                .setup_coop_taskrun()
+                .setup_taskrun_flag()
+                .setup_submit_all();
+            match builder.build(capacity as u32) {
+                Ok(ring) => ring,
+                Err(_) => IoUring::builder().build(capacity as u32)?,
+            }
+        };
         let ops = OpTable::new(capacity)?;
 
         let mut backend = Self {

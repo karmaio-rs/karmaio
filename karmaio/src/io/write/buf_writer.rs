@@ -154,6 +154,13 @@ impl<W: AsyncRead + AsyncWrite> AsyncRead for BufWriter<W> {
     async fn read_vectored<V: IoVectoredBufMut>(&mut self, bufs: V) -> BufResult<usize, V> {
         self.writer.read_vectored(bufs).await
     }
+
+    #[cfg(all(target_os = "linux", feature = "net"))]
+    #[inline]
+    fn managed_reader(&mut self) -> Option<crate::io::ManagedReader<'_>> {
+        // Write buffering does not hold input, so reads pass straight through.
+        self.writer.managed_reader()
+    }
 }
 
 impl<W: AsyncBufRead + AsyncWrite> AsyncBufRead for BufWriter<W> {

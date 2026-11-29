@@ -21,6 +21,9 @@ pub use framed::{
     FramedWrite, FramedWriteParts, Framer, LengthDelimited, LineDelimited, NoopFramer, SettledFramedParts,
     SettledFramedReadParts, SettledFramedWriteParts,
 };
+#[cfg(all(target_os = "linux", feature = "net"))]
+#[cfg_attr(docsrs, doc(cfg(all(target_os = "linux", feature = "net"))))]
+pub use read::ManagedReader;
 pub use read::{
     AsyncBufRead, AsyncRead, AsyncReadAt, AsyncReadAtExt, AsyncReadExt, AsyncReadManaged, AsyncReadMulti, BufReader,
 };

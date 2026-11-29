@@ -189,3 +189,39 @@ async fn connected_udp_recv_managed_reports_truncation() {
     assert_eq!(datagram.original_len, 32);
     assert!(datagram.is_truncated());
 }
+
+#[karmaio::test(buffer_pool_size = 1, buffer_pool_buffer_len = 8)]
+async fn managed_reader_handles_reach_the_socket_through_generic_readers() {
+    use karmaio::io::{AsyncRead, BufReader, BufWriter};
+
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let client = thread::spawn(move || {
+        let mut stream = std::net::TcpStream::connect(addr).expect("connect");
+        stream.write_all(b"handle").expect("write");
+    });
+
+    let (stream, _) = listener.accept().await.expect("accept");
+
+    // Generic code only knows `AsyncRead`, and reaches the managed path
+    // through the handle; the lease comes from the one-slot pool.
+    async fn read_all<R: AsyncRead>(reader: &mut R) -> Vec<u8> {
+        let mut received = Vec::new();
+        loop {
+            let mut handle = reader.managed_reader().expect("socket readers have a handle");
+            match handle.read_managed(0).await.expect("managed read") {
+                Some(buffer) => received.extend_from_slice(&buffer),
+                None => return received,
+            }
+        }
+    }
+    let mut writer = BufWriter::new(stream);
+    assert_eq!(read_all(&mut &mut writer).await, b"handle");
+
+    // Buffering wrappers do not expose the socket underneath them.
+    let mut buffered = BufReader::new(writer.into_inner());
+    assert!(buffered.managed_reader().is_none());
+
+    drop(buffered);
+    client.join().expect("client");
+}

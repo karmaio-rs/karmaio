@@ -125,6 +125,12 @@ impl AsyncRead for &UnixStream {
         let (result, bufs) = self.inner.recvmsg(bufs).await.into_parts();
         BufResult(result.map(|(n, _)| n), bufs)
     }
+
+    #[cfg(target_os = "linux")]
+    #[inline]
+    fn managed_reader(&mut self) -> Option<crate::io::ManagedReader<'_>> {
+        Some(crate::io::ManagedReader::new(&self.inner))
+    }
 }
 
 impl AsyncRead for UnixStream {
@@ -135,6 +141,12 @@ impl AsyncRead for UnixStream {
     async fn read_vectored<V: IoVectoredBufMut>(&mut self, bufs: V) -> BufResult<usize, V> {
         let (result, bufs) = self.inner.recvmsg(bufs).await.into_parts();
         BufResult(result.map(|(n, _)| n), bufs)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[inline]
+    fn managed_reader(&mut self) -> Option<crate::io::ManagedReader<'_>> {
+        Some(crate::io::ManagedReader::new(&self.inner))
     }
 }
 

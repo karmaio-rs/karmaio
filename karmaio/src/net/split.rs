@@ -103,6 +103,12 @@ impl<T> AsyncRead for OwnedReadHalf<T> {
         let (result, bufs) = self.inner.recvmsg(bufs).await.into_parts();
         BufResult(result.map(|(n, _)| n), bufs)
     }
+
+    #[cfg(target_os = "linux")]
+    #[inline]
+    fn managed_reader(&mut self) -> Option<crate::io::ManagedReader<'_>> {
+        Some(crate::io::ManagedReader::new(&self.inner))
+    }
 }
 
 #[cfg(target_os = "linux")]

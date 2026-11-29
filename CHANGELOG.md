@@ -10,6 +10,7 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 ### Added
 
 - Added `PooledBuf::into_vec` and, with the `bytes` feature, `PooledBuf::into_bytes_mut`. They take a received buffer out of the pool without copying and refill its slot with a new allocation, so the bytes can be held, sent to other threads, or kept past the runtime without exhausting the pool.
+- Added `AsyncRead::managed_reader`, which lets code generic over `AsyncRead` reach a reader's managed receive path on Linux. It returns a `ManagedReader` handle implementing `AsyncReadManaged` for TCP and Unix streams and their owned read halves, forwards through `&mut` readers and `BufWriter`, and returns `None` for other readers.
 
 ## [0.1.0] - 2026-09-08
 

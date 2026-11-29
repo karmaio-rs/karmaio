@@ -40,3 +40,32 @@ impl<B: ?Sized + AsyncReadManaged> AsyncReadManaged for &mut B {
         (**self).read_managed(len).await
     }
 }
+
+/// A borrowed handle for managed receives on a socket reader.
+///
+/// Obtained from [`crate::io::AsyncRead::managed_reader`]. Each receive
+/// returns a [`crate::buf::PooledBuf`] lease from the runtime's pool; the
+/// handle itself allocates nothing.
+#[cfg(all(target_os = "linux", feature = "net"))]
+#[cfg_attr(docsrs, doc(cfg(all(target_os = "linux", feature = "net"))))]
+#[derive(Debug)]
+pub struct ManagedReader<'a> {
+    socket: &'a crate::driver::helpers::socket::Socket,
+}
+
+#[cfg(all(target_os = "linux", feature = "net"))]
+impl<'a> ManagedReader<'a> {
+    pub(crate) fn new(socket: &'a crate::driver::helpers::socket::Socket) -> Self {
+        Self { socket }
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "net"))]
+impl AsyncReadManaged for ManagedReader<'_> {
+    type Buffer = crate::buf::PooledBuf;
+
+    #[inline]
+    async fn read_managed(&mut self, len: usize) -> io::Result<Option<Self::Buffer>> {
+        self.socket.recv_managed(len).await
+    }
+}

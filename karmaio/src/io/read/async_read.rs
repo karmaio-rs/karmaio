@@ -39,6 +39,27 @@ pub trait AsyncRead {
             };
         }
     }
+
+    /// Returns a handle for managed receives on this reader, if it has one.
+    ///
+    /// A managed receive reads into a buffer the runtime selects from its
+    /// provided-buffer pool when data arrives, so a reader waiting for input
+    /// holds no buffer. Generic code can use this to prefer managed receives
+    /// and fall back to [`read`](Self::read) when it returns `None`. The
+    /// handle implements [`AsyncReadManaged`](crate::io::AsyncReadManaged) and
+    /// yields pool leases; see [`PooledBuf`](crate::buf::PooledBuf) for their
+    /// ownership rules.
+    ///
+    /// The default implementation returns `None`. Socket streams and their
+    /// owned read halves return a handle; wrappers that buffer or transform
+    /// input, such as [`BufReader`](crate::io::BufReader) and TLS streams, do
+    /// not.
+    #[cfg(all(target_os = "linux", feature = "net"))]
+    #[cfg_attr(docsrs, doc(cfg(all(target_os = "linux", feature = "net"))))]
+    #[inline]
+    fn managed_reader(&mut self) -> Option<crate::io::ManagedReader<'_>> {
+        None
+    }
 }
 
 /// Asynchronously reads bytes at explicit offsets into owned buffers.
@@ -80,6 +101,12 @@ impl<T: ?Sized + AsyncRead> AsyncRead for &mut T {
     #[inline]
     async fn read_vectored<V: IoVectoredBufMut>(&mut self, bufs: V) -> BufResult<usize, V> {
         (**self).read_vectored(bufs).await
+    }
+
+    #[cfg(all(target_os = "linux", feature = "net"))]
+    #[inline]
+    fn managed_reader(&mut self) -> Option<crate::io::ManagedReader<'_>> {
+        (**self).managed_reader()
     }
 }
 
@@ -211,6 +238,15 @@ impl<T: AsyncReadAt> AsyncRead for Cursor<T> {
 #[cfg(test)]
 mod tests {
     use std::{future::Future, task::Poll};
+
+    #[cfg(all(target_os = "linux", feature = "net"))]
+    #[test]
+    fn readers_without_a_managed_path_have_no_managed_reader() {
+        let mut bytes: &[u8] = b"data";
+        assert!(super::AsyncRead::managed_reader(&mut bytes).is_none());
+        let mut forwarded = &mut bytes;
+        assert!(super::AsyncRead::managed_reader(&mut forwarded).is_none());
+    }
 
     use super::*;
 

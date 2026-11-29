@@ -7,6 +7,10 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 
 ## [Unreleased]
 
+### Added
+
+- Added `PooledBuf::into_vec` and, with the `bytes` feature, `PooledBuf::into_bytes_mut`. They take a received buffer out of the pool without copying and refill its slot with a new allocation, so the bytes can be held, sent to other threads, or kept past the runtime without exhausting the pool.
+
 ## [0.1.0] - 2026-09-08
 
 ### Added

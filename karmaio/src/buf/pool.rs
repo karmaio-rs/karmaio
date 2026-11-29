@@ -9,6 +9,10 @@
 //! - You may read/write the leased bytes while you hold the value.
 //! - Dropping the value (or calling [`PooledBuf::release`]) returns the
 //!   slot to the pool so the kernel can use it again.
+//! - [`PooledBuf::into_vec`] (or `into_bytes_mut` with the `bytes`
+//!   feature) instead takes the allocation out of the pool without copying
+//!   and refills the slot with a new buffer. The result is ordinary memory
+//!   that can be held, sent, or kept past the runtime without starving it.
 //! - You do **not** own the underlying allocation in the usual sense; holding
 //!   many leases without recycling will exhaust the pool (`ENOBUFS` on
 //!   managed / multishot receives).
@@ -412,6 +416,19 @@ impl Shared {
     fn size(&self) -> u32 {
         unsafe { self.with(|inner| inner.size) }
     }
+
+    /// Give the ring slot of a detached lease a fresh allocation.
+    fn refill(&self, buffer_id: u16) {
+        let size = self.size() as usize;
+        // Safety: `size` is non-zero; the pool rejects zero-length buffers.
+        let layout = unsafe { std::alloc::Layout::from_size_align_unchecked(size, 1) };
+        // Safety: the layout has non-zero size.
+        let raw = unsafe { std::alloc::alloc(layout) };
+        let Some(ptr) = NonNull::new(raw) else {
+            std::alloc::handle_alloc_error(layout);
+        };
+        self.reset(buffer_id, ptr);
+    }
 }
 
 impl BufferPool {
@@ -508,6 +525,67 @@ impl PooledBuf {
     #[inline]
     pub fn release(self) {
         drop(self);
+    }
+
+    /// Take the received bytes as an ordinary heap allocation and refill the
+    /// lease's slot with a new buffer.
+    ///
+    /// The returned vector reuses the leased allocation, so the received bytes
+    /// are not copied unless the lease views a subrange that does not start at
+    /// the beginning of its allocation, in which case they are moved to the
+    /// front. Its capacity is the pool's buffer length. The vector no longer
+    /// belongs to the pool: holding it cannot exhaust the pool, it may be sent
+    /// to other threads, and it outlives the runtime like any other `Vec`.
+    ///
+    /// This costs one allocation of the pool's buffer length for the refill.
+    /// Copying a small payload and dropping the lease instead returns the
+    /// original buffer to the pool without allocating.
+    pub fn into_vec(self) -> Vec<u8> {
+        let (mut vec, offset) = self.detach();
+        if offset != 0 {
+            vec.drain(..offset);
+        }
+        vec
+    }
+
+    /// Take the received bytes as [`bytes::BytesMut`] and refill the lease's
+    /// slot with a new buffer.
+    ///
+    /// Behaves like [`into_vec`](Self::into_vec), except that a subrange view
+    /// is preserved without moving its bytes. The spare capacity after the
+    /// received bytes remains available for appending.
+    #[cfg(feature = "bytes")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "bytes")))]
+    pub fn into_bytes_mut(self) -> bytes::BytesMut {
+        let (vec, offset) = self.detach();
+        // A unique `Bytes` built from a `Vec` converts back without copying,
+        // preserving the allocation's capacity.
+        let mut bytes = bytes::BytesMut::from(bytes::Bytes::from(vec));
+        bytes::Buf::advance(&mut bytes, offset);
+        bytes
+    }
+
+    /// Transfer the allocation out of the pool, returning it with its
+    /// initialized prefix and the start offset of this lease's view.
+    fn detach(self) -> (Vec<u8>, usize) {
+        let this = ManuallyDrop::new(self);
+        let offset = this.offset as usize;
+        let initialized = offset + this.len as usize;
+        // Safety: every pool buffer is allocated by the global allocator with
+        // `Layout::from_size_align(full_cap, 1)`, which is the layout of a
+        // `Vec<u8>` with capacity `full_cap`. The bytes before `offset` and
+        // within the view were written by the kernel or through `SetLen`, so
+        // the first `initialized` bytes are initialized. `ManuallyDrop` keeps
+        // `Drop` from returning or freeing the allocation now owned by the
+        // vector.
+        let vec = unsafe { Vec::from_raw_parts(this.ptr.as_ptr(), initialized, this.full_cap as usize) };
+        // Safety: `this` is never used or dropped again, so moving the weak
+        // handle out leaves no second owner of its reference.
+        let shared = unsafe { ptr::read(&this.shared) };
+        if let Some(shared) = shared.upgrade() {
+            shared.refill(this.buffer_id);
+        }
+        (vec, offset)
     }
 
     /// Restrict the writable capacity of this lease (cannot grow past the
@@ -633,6 +711,84 @@ mod tests {
             let again = pool.take(0).unwrap().expect("slot recycled");
             assert_eq!(again.buffer_id, 0);
             again.release();
+        });
+    }
+
+    fn filled(pool: &BufferPool, bytes: &[u8]) -> PooledBuf {
+        let mut buf = pool.take(0).unwrap().expect("slot 0 available");
+        for (slot, byte) in buf.as_uninit().iter_mut().zip(bytes) {
+            slot.write(*byte);
+        }
+        // Safety: the first `bytes.len()` bytes were just initialized.
+        unsafe { buf.set_len(bytes.len()) };
+        buf
+    }
+
+    #[test]
+    fn detached_buffers_leave_the_pool_and_refill_their_slot() {
+        let mut rt = RuntimeBuilder::new()
+            .buffer_pool_size(1)
+            .buffer_pool_buffer_len(64)
+            .build()
+            .expect("runtime");
+
+        let detached = rt.block_on(async {
+            let pool = CURRENT_DRIVER
+                .with(|h| h.upgrade().expect("runtime driver").buffer_pool())
+                .expect("buffer pool");
+
+            let buf = filled(&pool, b"hello");
+            let address = buf.as_ptr();
+            let vec = buf.into_vec();
+            assert_eq!(vec, b"hello");
+            assert_eq!(vec.as_ptr(), address, "the leased allocation is reused");
+            assert_eq!(vec.capacity(), 64);
+
+            // The slot holds a fresh allocation, so the detached vector and
+            // a new lease of the same slot never alias.
+            let again = pool.take(0).unwrap().expect("slot refilled");
+            assert_ne!(again.ptr.as_ptr().cast_const(), vec.as_ptr());
+            again.release();
+
+            let mut viewed = filled(&pool, b"headbody");
+            viewed.set_view(4..8).unwrap();
+            assert_eq!(viewed.into_vec(), b"body");
+            vec
+        });
+        // A detached allocation is ordinary memory that outlives the runtime.
+        drop(rt);
+        assert_eq!(detached, b"hello");
+    }
+
+    #[cfg(feature = "bytes")]
+    #[test]
+    fn detached_bytes_keep_their_view_and_spare_capacity() {
+        let mut rt = RuntimeBuilder::new()
+            .buffer_pool_size(1)
+            .buffer_pool_buffer_len(64)
+            .build()
+            .expect("runtime");
+
+        rt.block_on(async {
+            let pool = CURRENT_DRIVER
+                .with(|h| h.upgrade().expect("runtime driver").buffer_pool())
+                .expect("buffer pool");
+
+            let mut viewed = filled(&pool, b"headbody");
+            let address = viewed.as_ptr();
+            viewed.set_view(4..8).unwrap();
+            let mut bytes = viewed.into_bytes_mut();
+            assert_eq!(&bytes[..], b"body");
+            assert_eq!(bytes.as_ptr(), address.wrapping_add(4), "the view is not moved");
+            assert_eq!(bytes.capacity(), 60);
+            bytes.extend_from_slice(b"!");
+            assert_eq!(
+                bytes.as_ptr(),
+                address.wrapping_add(4),
+                "appending reuses spare capacity"
+            );
+            assert_eq!(&bytes[..], b"body!");
+            assert!(pool.take(0).unwrap().is_some(), "slot refilled");
         });
     }
 }

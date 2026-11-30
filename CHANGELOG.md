@@ -7,10 +7,12 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-30
+
 ### Added
 
-- Added `PooledBuf::into_vec` and, with the `bytes` feature, `PooledBuf::into_bytes_mut`. They take a received buffer out of the pool without copying and refill its slot with a new allocation, so the bytes can be held, sent to other threads, or kept past the runtime without exhausting the pool.
-- Added `AsyncRead::managed_reader`, which lets code generic over `AsyncRead` reach a reader's managed receive path on Linux. It returns a `ManagedReader` handle implementing `AsyncReadManaged` for TCP and Unix streams and their owned read halves, forwards through `&mut` readers and `BufWriter`, and returns `None` for other readers.
+- `PooledBuf::into_vec` and `PooledBuf::into_bytes_mut` (with `bytes`) take a received buffer out of the pool without copying.
+- `AsyncRead::managed_reader` exposes managed receives to generic code on Linux.
 
 ## [0.1.0] - 2026-09-08
 
@@ -26,20 +28,19 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 
 ### Added
 
-- Added feature-gated, completion-native Rustls 0.23 client and server TLS streams with bounded owned buffers, native bounded vectored reads and writes, write-through encrypted I/O, per-connection ALPN, connection metadata and key exporters, truncation detection, graceful `close_notify`, and cancellation-aware terminal states.
-- Added `runtime::{CancellationSource, CancellationToken, FutureExt}` for fail-slow eager cancellation of ordinary I/O futures and helpers. Tokens are copyable and observation-only, one source can cover many operations, nested tokens compose, and lazily submitted multishot streams can be wrapped through `runtime::StreamExt`.
-- Added `FramedReadParts`, `FramedWriteParts`, and `FramedParts` for buffer-preserving decomposition of framed adapters. `try_into_parts()` extracts settled adapters immediately, `into_parts().await` settles retained I/O while preserving its result, and `from_parts()` validates the unread range and reconstructs the adapter with fresh logical stream state. Duplex parts expose their independent reader and writer halves.
+- Rustls 0.23 client and server TLS streams behind the `tls` feature.
+- Cancellation through `runtime::{CancellationSource, CancellationToken, FutureExt}`.
+- `FramedReadParts`, `FramedWriteParts`, and `FramedParts` to take apart and rebuild framed adapters.
 
 ### Changed
 
-- Dropping a submitted one-shot I/O future now requests best-effort platform cancellation before detaching. The runtime retains kernel-owned payloads until terminal completion.
-- Platform cancellation errors are normalized to `OperationCanceled` at the operation boundary and remain classifiable with `is_operation_canceled`.
-- `Framer::enclose` is now fallible (`io::Result<()>`), propagating buffer growth and payload-size errors through `Sink::send` instead of panicking.
-- Framed adapters now retain submitted reads and writes so dropping a `next()` or `send()` future cannot lose the transport, scratch buffer, or operation result. `Framed<R, W, ...>` follows an independent directional-state design, allowing a write to progress while a retained read is pending and vice versa.
+- Dropping a one-shot I/O future requests platform cancellation before detaching.
+- Dropping a framed `next()` or `send()` future no longer loses the transport or the in-flight operation.
+- **Breaking:** `Framer::enclose` returns `io::Result<()>`.
 
 ### Removed
 
-- Breaking alpha API change: removed `Canceller`, `CancelHandle`, `AsyncReadCancellable`, `AsyncWriteCancellable`, and the parallel `*_cancellable` socket and vectored-I/O methods. Wrap the ordinary operation with `with_cancellation(token)` instead.
+- **Breaking:** `Canceller`, `CancelHandle`, `AsyncReadCancellable`, `AsyncWriteCancellable`, and the `*_cancellable` I/O methods. Use `with_cancellation(token)` instead.
 
 ## [0.1.0-alpha.3] - 2026-08-21
 
@@ -67,7 +68,8 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 - Feature-gated filesystem, networking, process, signal, and attribute-macro APIs.
 - Linux io_uring managed-buffer and multishot accept/receive APIs.
 
-[Unreleased]: https://github.com/karmaio-rs/karmaio/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/karmaio-rs/karmaio/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.1.1
 [0.1.0-alpha.1]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.1.0-alpha.1
 [0.1.0-alpha.2]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.1.0-alpha.2
 [0.1.0-alpha.3]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.1.0-alpha.3

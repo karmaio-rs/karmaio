@@ -1,655 +1,406 @@
-//! In-memory / mock tests for framed I/O adapters.
+//! Framed reader, writer and connection over in-memory and TCP transports.
+
+#![cfg(all(feature = "bytes", feature = "macros", feature = "net"))]
 
 use std::{
-    cell::Cell,
+    cell::RefCell,
     collections::VecDeque,
     future::Future,
     io,
-    panic::{AssertUnwindSafe, catch_unwind},
+    net::SocketAddr,
+    pin::pin,
     rc::Rc,
-    task::Poll,
+    task::{Context, Poll, Waker},
 };
 
-use karmaio::Runtime;
-use karmaio::buf::{BufResult, IoBuf, IoBufMut, Slice};
-use karmaio::io::{
-    AsyncRead, AsyncWrite, BytesCodec, Encoder, Frame, Framed, FramedRead, FramedWrite, Framer, LengthDelimited,
-    LineDelimited, Sink, Stream,
+use bytes::{BufMut, Bytes, BytesMut};
+use karmaio::{
+    buf::{BufResult, IoBuf, IoBufExt, IoBufMut},
+    io::{
+        AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, Sink, Stream,
+        framed::{Decoder, Encoder, Framed, FramedRead, FramedWrite, LengthDelimitedCodec, LinesCodec},
+    },
+    net::tcp::{TcpListener, TcpStream},
+    runtime::spawn_local,
 };
 
-// Scripted mock reader that returns pre-queued chunk results.
-struct MockRead {
-    calls: VecDeque<io::Result<Vec<u8>>>,
+/// Reader over static bytes that returns at most `step` bytes per read.
+struct Chunked {
+    data: &'static [u8],
+    step: usize,
 }
 
-impl AsyncRead for MockRead {
+impl AsyncRead for Chunked {
     async fn read<B: IoBufMut>(&mut self, mut buf: B) -> BufResult<usize, B> {
-        match self.calls.pop_front() {
-            Some(Ok(data)) => {
-                let n = data.len().min(buf.as_uninit().len());
-                if n > 0 {
-                    unsafe {
-                        std::ptr::copy_nonoverlapping(data.as_ptr(), buf.as_uninit().as_mut_ptr().cast::<u8>(), n);
-                        buf.set_len(n);
-                    }
-                }
-                BufResult(Ok(n), buf)
-            }
-            Some(Err(e)) => BufResult(Err(e), buf),
-            None => BufResult(Ok(0), buf),
+        let len = self.step.min(buf.as_uninit().len());
+        let (result, buf) = self.data.read(buf.slice(..len)).await.into_parts();
+        BufResult(result, buf.into_inner())
+    }
+}
+
+/// Writer that records the length of each write it receives.
+#[derive(Clone, Default)]
+struct Recording {
+    out: Rc<RefCell<Vec<u8>>>,
+    writes: Rc<RefCell<Vec<usize>>>,
+}
+
+impl AsyncWrite for Recording {
+    async fn write<B: IoBuf>(&mut self, buf: B) -> BufResult<usize, B> {
+        let len = buf.as_init().len();
+        self.out.borrow_mut().extend_from_slice(buf.as_init());
+        self.writes.borrow_mut().push(len);
+        BufResult(Ok(len), buf)
+    }
+
+    async fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    async fn shutdown(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn bind() -> (TcpListener, SocketAddr) {
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let addr = listener.local_addr().unwrap();
+    (listener, addr)
+}
+
+fn length_prefixed(payloads: &[&[u8]]) -> &'static [u8] {
+    let mut wire = Vec::new();
+    for payload in payloads {
+        wire.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_be_bytes());
+        wire.extend_from_slice(payload);
+    }
+    Box::leak(wire.into_boxed_slice())
+}
+
+/// Polls `future` once with a no-op waker.
+fn poll_once<F: Future>(future: std::pin::Pin<&mut F>) -> Poll<F::Output> {
+    future.poll(&mut Context::from_waker(Waker::noop()))
+}
+
+#[karmaio::test]
+async fn reader_decodes_frames_across_one_byte_reads() {
+    let wire = length_prefixed(&[b"alpha", b"", b"gamma"]);
+    let mut reader = FramedRead::new(Chunked { data: wire, step: 1 }, LengthDelimitedCodec::new());
+    assert_eq!(reader.next().await.unwrap().unwrap(), "alpha");
+    assert_eq!(reader.next().await.unwrap().unwrap(), "");
+    assert_eq!(reader.next().await.unwrap().unwrap(), "gamma");
+    assert!(reader.next().await.is_none());
+}
+
+/// Reader that returns its bytes in one read, then stays open with nothing
+/// more to read, so the reader cannot reach end of stream.
+struct ThenIdle {
+    data: Option<&'static [u8]>,
+}
+
+impl AsyncRead for ThenIdle {
+    async fn read<B: IoBufMut>(&mut self, buf: B) -> BufResult<usize, B> {
+        match self.data.take() {
+            Some(mut data) => data.read(buf).await,
+            None => std::future::pending().await,
         }
     }
 }
 
-struct MockWrite {
-    data: Vec<u8>,
+/// Decoder that turns each length-delimited frame into one item per byte,
+/// keeping the rest itself, as a decompressing decoder keeps the messages it
+/// inflated from one frame.
+#[derive(Default)]
+struct PerByte {
+    frames: LengthDelimitedCodec,
+    held: VecDeque<u8>,
 }
 
-struct InvalidFramer;
-
-struct PanicOnceEncoder {
-    should_panic: bool,
-}
-
-impl Encoder<Vec<u8>, Vec<u8>> for PanicOnceEncoder {
+impl Decoder for PerByte {
+    type Item = u8;
     type Error = io::Error;
 
-    fn encode(&mut self, item: Vec<u8>, buffer: &mut Vec<u8>) -> Result<(), Self::Error> {
-        buffer.extend_from_slice(&item);
-        if std::mem::take(&mut self.should_panic) {
-            panic!("scripted encoder panic");
+    fn decode(&mut self, src: &mut BytesMut) -> io::Result<Option<u8>> {
+        if self.held.is_empty()
+            && let Some(frame) = self.frames.decode(src)?
+        {
+            self.held.extend(frame);
         }
-        Ok(())
+        Ok(self.held.pop_front())
     }
 }
 
-impl<B: IoBufMut> Framer<B> for InvalidFramer {
-    fn enclose(&mut self, _buf: &mut B) -> io::Result<()> {
-        Ok(())
-    }
+#[karmaio::test]
+async fn reader_asks_the_decoder_again_after_each_item() {
+    let wire = length_prefixed(&[b"abc"]);
+    let mut reader = FramedRead::new(ThenIdle { data: Some(wire) }, PerByte::default());
 
-    fn extract(&mut self, _buf: &Slice<B>) -> io::Result<Option<Frame>> {
-        Ok(Some(Frame::new(usize::MAX, 1, 0)))
-    }
-}
-
-impl AsyncWrite for MockWrite {
-    async fn write<B: karmaio::buf::IoBuf>(&mut self, buf: B) -> BufResult<usize, B> {
-        let n = buf.as_init().len();
-        if n > 0 {
-            unsafe {
-                let slice = std::slice::from_raw_parts(buf.as_init().as_ptr(), n);
-                self.data.extend_from_slice(slice);
-            }
-        }
-        BufResult(Ok(n), buf)
-    }
-
-    async fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-
-    async fn shutdown(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-struct PendingIo {
-    read: Option<Vec<u8>>,
-    written: Vec<u8>,
-    read_pending: bool,
-    write_pending: bool,
-    read_calls: Rc<Cell<usize>>,
-    write_calls: Rc<Cell<usize>>,
-}
-
-struct PendingErrorWrite {
-    pending: bool,
-}
-
-impl AsyncWrite for PendingErrorWrite {
-    async fn write<B: IoBuf>(&mut self, buffer: B) -> karmaio::buf::BufResult<usize, B> {
-        std::future::poll_fn(|context| {
-            if self.pending {
-                self.pending = false;
-                context.waker().wake_by_ref();
-                Poll::Pending
-            } else {
-                Poll::Ready(())
-            }
-        })
-        .await;
-        karmaio::buf::BufResult(Err(io::Error::other("scripted write failure")), buffer)
-    }
-
-    async fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-
-    async fn shutdown(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl PendingIo {
-    fn new(read: Vec<u8>) -> (Self, Rc<Cell<usize>>, Rc<Cell<usize>>) {
-        let read_calls = Rc::new(Cell::new(0));
-        let write_calls = Rc::new(Cell::new(0));
-        (
-            Self {
-                read: Some(read),
-                written: Vec::new(),
-                read_pending: true,
-                write_pending: true,
-                read_calls: read_calls.clone(),
-                write_calls: write_calls.clone(),
-            },
-            read_calls,
-            write_calls,
-        )
-    }
-}
-
-impl AsyncRead for PendingIo {
-    async fn read<B: IoBufMut>(&mut self, mut buffer: B) -> BufResult<usize, B> {
-        self.read_calls.set(self.read_calls.get() + 1);
-        std::future::poll_fn(|context| {
-            if self.read_pending {
-                self.read_pending = false;
-                context.waker().wake_by_ref();
-                Poll::Pending
-            } else {
-                Poll::Ready(())
-            }
-        })
-        .await;
-        let bytes = self.read.take().unwrap_or_default();
-        let count = bytes.len().min(buffer.as_uninit().len());
-        if count != 0 {
-            // Safety: `count` is bounded by both source and destination.
-            unsafe {
-                std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.as_uninit().as_mut_ptr().cast(), count);
-                buffer.set_len(count);
-            }
-        }
-        BufResult(Ok(count), buffer)
-    }
-}
-
-impl AsyncWrite for PendingIo {
-    async fn write<B: IoBuf>(&mut self, buffer: B) -> BufResult<usize, B> {
-        self.write_calls.set(self.write_calls.get() + 1);
-        std::future::poll_fn(|context| {
-            if self.write_pending {
-                self.write_pending = false;
-                context.waker().wake_by_ref();
-                Poll::Pending
-            } else {
-                Poll::Ready(())
-            }
-        })
-        .await;
-        self.written.extend_from_slice(buffer.as_init());
-        let count = buffer.as_init().len();
-        BufResult(Ok(count), buffer)
-    }
-
-    async fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-
-    async fn shutdown(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-async fn poll_once<F: Future>(mut future: std::pin::Pin<&mut F>) {
-    std::future::poll_fn(|context| {
-        assert!(future.as_mut().poll(context).is_pending());
-        Poll::Ready(())
-    })
-    .await;
-}
-
-macro_rules! mock {
-    ($($x:expr),* $(,)?) => {{
-        let mut v = VecDeque::new();
-        v.extend([$($x),*]);
-        MockRead { calls: v }
-    }};
-}
-
-#[test]
-fn framed_read_multi_u32_frames() {
-    let mut rt = Runtime::new().unwrap();
-    rt.block_on(async {
-        let mock = mock! {
-            Ok(b"\x00\x00\x00\x01A\x00\x00\x00\x01B\x00\x00\x00\x01C".to_vec()),
-        };
-        let mut framed = FramedRead::new(mock, BytesCodec::new(), LengthDelimited::new());
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"A");
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"B");
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"C");
-        assert!(framed.next().await.is_none());
-    });
-}
-
-#[test]
-fn framed_read_split_across_packets() {
-    let mut rt = Runtime::new().unwrap();
-    rt.block_on(async {
-        let mock = mock! {
-            Ok(b"\x00\x00\x00".to_vec()),
-            Ok(b"\x05hello".to_vec()),
-            Ok(b"\x00\x00\x00\x05world".to_vec()),
-        };
-        let mut framed = FramedRead::new(mock, BytesCodec::new(), LengthDelimited::new());
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"hello");
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"world");
-        assert!(framed.next().await.is_none());
-    });
-}
-
-#[test]
-fn invalid_frame_bounds_return_an_error_without_losing_input() {
-    Runtime::new().unwrap().block_on(async {
-        let mock = mock! { Ok(b"x".to_vec()) };
-        let mut framed = FramedRead::new(mock, BytesCodec::new(), InvalidFramer);
-
-        let error = framed.next().await.unwrap().unwrap_err();
-
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert_eq!(framed.read_buffer(), Some(&b"x"[..]));
-    });
-}
-
-#[test]
-fn framed_write_length_delimited() {
-    let mut rt = Runtime::new().unwrap();
-    rt.block_on(async {
-        let mut framed = FramedWrite::new(
-            MockWrite { data: Vec::new() },
-            BytesCodec::new(),
-            LengthDelimited::new(),
+    // The buffer is empty after the first item; the rest come from the decoder.
+    for expected in *b"abc" {
+        let item = poll_once(pin!(reader.next()));
+        assert!(
+            matches!(item, Poll::Ready(Some(Ok(byte))) if byte == expected),
+            "expected {expected:?}, got {item:?}"
         );
-        framed.send(b"hi".to_vec()).await.unwrap();
-        framed.send(b"there".to_vec()).await.unwrap();
-        framed.close().await.unwrap();
-        let w = match framed.try_into_parts() {
-            Ok(parts) => parts.io,
-            Err(_) => panic!("completed writer must be settled"),
-        };
-        assert_eq!(&w.data[..], b"\x00\x00\x00\x02hi\x00\x00\x00\x05there");
-    });
+    }
+    assert!(poll_once(pin!(reader.next())).is_pending());
 }
 
-#[test]
-fn encoder_panic_leaves_the_writer_idle() {
-    let mut runtime = Runtime::new().unwrap();
-    let mut framed = FramedWrite::new(
-        MockWrite { data: Vec::new() },
-        PanicOnceEncoder { should_panic: true },
-        LineDelimited::new(),
+#[karmaio::test]
+async fn rebuilt_reader_asks_the_decoder_for_held_items() {
+    let wire = length_prefixed(&[b"ab"]);
+    let mut reader = FramedRead::new(ThenIdle { data: Some(wire) }, PerByte::default());
+    assert!(matches!(poll_once(pin!(reader.next())), Poll::Ready(Some(Ok(b'a')))));
+
+    let parts = reader.try_into_parts().ok().expect("no read in flight");
+    let mut reader = FramedRead::from_parts(parts);
+    let item = poll_once(pin!(reader.next()));
+    assert!(matches!(item, Poll::Ready(Some(Ok(b'b')))), "got {item:?}");
+}
+
+#[karmaio::test]
+async fn truncated_frame_is_an_error_not_a_clean_end() {
+    let mut reader = FramedRead::new(&b"\0\0\0\x05he"[..], LengthDelimitedCodec::new());
+    let error = reader.next().await.unwrap().unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    assert!(reader.next().await.is_none());
+}
+
+#[karmaio::test]
+async fn incomplete_frames_stop_at_the_buffer_limit() {
+    let wire = length_prefixed(&[&[7; 100]]);
+    let mut reader = FramedRead::with_capacity(wire, LengthDelimitedCodec::new(), 16);
+    reader.set_max_buffer_size(32);
+    let error = reader.next().await.unwrap().unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+}
+
+#[karmaio::test]
+async fn lines_decode_until_the_final_unterminated_line() {
+    let mut reader = FramedRead::new(
+        Chunked {
+            data: b"one\r\ntwo\nthree",
+            step: 3,
+        },
+        LinesCodec::new(),
+    );
+    let mut lines = Vec::new();
+    while let Some(line) = reader.next().await {
+        lines.push(line.unwrap());
+    }
+    assert_eq!(lines, ["one", "two", "three"]);
+}
+
+#[karmaio::test]
+async fn into_parts_returns_read_ahead() {
+    let mut reader = FramedRead::new(&b"line\nleftover"[..], LinesCodec::new());
+    assert_eq!(reader.next().await.unwrap().unwrap(), "line");
+    let (parts, result) = reader.into_parts().await;
+    result.unwrap();
+    assert_eq!(&parts.read_buf[..], b"leftover");
+}
+
+#[karmaio::test]
+async fn reader_decodes_added_bytes_before_reading() {
+    let mut reader = FramedRead::new(ThenIdle { data: None }, LinesCodec::new());
+    reader.read_buffer_mut().unwrap().extend_from_slice(b"added\n");
+
+    let item = poll_once(pin!(reader.next()));
+    assert!(
+        matches!(&item, Poll::Ready(Some(Ok(line))) if line == "added"),
+        "got {item:?}"
+    );
+}
+
+/// Reader that fails or ends on its first read, then returns a line, so a
+/// reader that wrongly reads again has something to yield.
+struct ThenLine {
+    first: Option<io::Result<usize>>,
+}
+
+impl AsyncRead for ThenLine {
+    async fn read<B: IoBufMut>(&mut self, buf: B) -> BufResult<usize, B> {
+        match self.first.take() {
+            Some(result) => BufResult(result, buf),
+            None => (&b"late\n"[..]).read(buf).await,
+        }
+    }
+}
+
+/// Decoder that keeps its items until the stream ends and counts the calls
+/// made to drain them.
+#[derive(Default)]
+struct AtEof {
+    held: VecDeque<u8>,
+    drains: usize,
+}
+
+impl Decoder for AtEof {
+    type Item = u8;
+    type Error = io::Error;
+
+    fn decode(&mut self, _: &mut BytesMut) -> io::Result<Option<u8>> {
+        Ok(None)
+    }
+
+    fn decode_eof(&mut self, _: &mut BytesMut) -> io::Result<Option<u8>> {
+        self.drains += 1;
+        Ok(self.held.pop_front())
+    }
+}
+
+#[karmaio::test]
+async fn reader_drains_the_decoder_at_end_of_stream_then_stays_ended() {
+    let decoder = AtEof {
+        held: VecDeque::from([1, 2]),
+        drains: 0,
+    };
+    let mut reader = FramedRead::new(ThenLine { first: Some(Ok(0)) }, decoder);
+    assert_eq!(reader.next().await.unwrap().unwrap(), 1);
+
+    // Access to the buffer does not make a draining reader read again.
+    reader.read_buffer_mut().unwrap();
+    assert_eq!(reader.next().await.unwrap().unwrap(), 2);
+    assert!(reader.next().await.is_none());
+    assert_eq!(reader.decoder().drains, 3);
+
+    // Nor does it reopen an ended one.
+    reader.read_buffer_mut().unwrap();
+    assert!(reader.next().await.is_none());
+    assert_eq!(reader.decoder().drains, 3);
+}
+
+#[karmaio::test]
+async fn reader_ends_after_a_read_error() {
+    let first = Some(Err(io::ErrorKind::ConnectionReset.into()));
+    let mut reader = FramedRead::new(ThenLine { first }, LinesCodec::new());
+    assert!(reader.next().await.unwrap().is_err());
+    assert!(reader.next().await.is_none());
+}
+
+#[karmaio::test]
+async fn reader_ends_after_a_decode_error() {
+    // The first line is not UTF-8; the second would decode.
+    let mut reader = FramedRead::new(&b"\xff\nnext\n"[..], LinesCodec::new());
+    assert!(reader.next().await.unwrap().is_err());
+    assert!(reader.next().await.is_none());
+}
+
+#[karmaio::test]
+async fn writer_batches_fed_items_until_flushed() {
+    let recording = Recording::default();
+    let mut writer = FramedWrite::new(recording.clone(), LengthDelimitedCodec::new());
+    for payload in [&b"one"[..], b"two", b"three"] {
+        writer.feed(Bytes::from_static(payload)).await.unwrap();
+    }
+    assert!(recording.writes.borrow().is_empty(), "feed must not write");
+    writer.flush().await.unwrap();
+    assert_eq!(recording.writes.borrow().len(), 1, "one write for the whole batch");
+    assert_eq!(
+        &recording.out.borrow()[..],
+        length_prefixed(&[b"one", b"two", b"three"])
+    );
+}
+
+#[karmaio::test]
+async fn writer_writes_at_the_backpressure_boundary() {
+    let recording = Recording::default();
+    let mut writer = FramedWrite::new(recording.clone(), LengthDelimitedCodec::new());
+    writer.set_backpressure_boundary(16);
+    for _ in 0..4 {
+        writer.feed(Bytes::from_static(b"12345678")).await.unwrap();
+    }
+    assert!(
+        !recording.writes.borrow().is_empty(),
+        "a full buffer is written before more is accepted"
+    );
+    writer.close().await.unwrap();
+    assert_eq!(recording.out.borrow().len(), 4 * 12);
+}
+
+/// Appends half an item, then fails.
+struct HalfThenFail;
+
+impl Encoder<&'static str> for HalfThenFail {
+    type Error = io::Error;
+
+    fn encode(&mut self, item: &'static str, dst: &mut BytesMut) -> io::Result<()> {
+        if item == "bad" {
+            dst.put_slice(b"partial");
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot encode"));
+        }
+        dst.put_slice(item.as_bytes());
+        Ok(())
+    }
+}
+
+#[karmaio::test]
+async fn failed_encode_never_reaches_the_wire() {
+    let recording = Recording::default();
+    let mut writer = FramedWrite::new(recording.clone(), HalfThenFail);
+    writer.feed("ok;").await.unwrap();
+    assert_eq!(
+        writer.feed("bad").await.unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    writer.flush().await.unwrap();
+    assert_eq!(&recording.out.borrow()[..], b"ok;");
+}
+
+#[karmaio::test]
+async fn pending_read_never_blocks_a_write_and_survives_being_dropped() {
+    let (listener, addr) = bind();
+    let server = spawn_local(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let (result, frame) = socket.read_exact(Box::new([0u8; 9])).await.into_parts();
+        result.unwrap();
+        assert_eq!(&frame[..], b"\0\0\0\x05hello");
+        socket.write_all(frame.to_vec()).await.unwrap();
+    });
+
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut framed = Framed::new(stream, LengthDelimitedCodec::new());
+    {
+        // Start a read the peer will not satisfy yet, then abandon the call.
+        let next = pin!(framed.next());
+        assert!(poll_once(next).is_pending());
+    }
+    assert!(
+        framed.read_half().is_reading(),
+        "the read stays retained after the call is dropped"
     );
 
-    let panic = catch_unwind(AssertUnwindSafe(|| {
-        runtime.block_on(framed.send(b"discarded".to_vec())).unwrap();
-    }));
-    assert!(panic.is_err());
-    assert!(framed.get_ref().is_some());
-    assert_eq!(framed.write_buffer(), Some(&b"discarded"[..]));
-
-    runtime.block_on(framed.send(b"written".to_vec())).unwrap();
-    let parts = match framed.try_into_parts() {
-        Ok(parts) => parts,
-        Err(_) => panic!("writer must remain settled after an encoder panic"),
-    };
-    assert_eq!(parts.io.data, b"written\n");
+    framed.send(Bytes::from_static(b"hello")).await.unwrap();
+    assert_eq!(framed.next().await.unwrap().unwrap(), "hello");
+    server.await.unwrap();
 }
 
-#[test]
-fn framed_round_trip() {
-    let mut rt = Runtime::new().unwrap();
-    rt.block_on(async {
-        let mut framed = Framed::with_duplex(
-            (mock! {}, MockWrite { data: Vec::new() }),
-            BytesCodec::new(),
-            LengthDelimited::new(),
-        );
-        framed.send(b"hello".to_vec()).await.unwrap();
-        framed.send(b"world".to_vec()).await.unwrap();
-        framed.flush().await.unwrap();
-        let parts = match framed.try_into_parts() {
-            Ok(parts) => parts,
-            Err(_) => panic!("completed duplex must be settled"),
-        };
-        let mut data = parts.writer.data;
-        let second = data.split_off(9);
-        let mut framed = Framed::new(
-            mock! { Ok(data), Ok(second) },
-            MockWrite { data: Vec::new() },
-            BytesCodec::new(),
-            LengthDelimited::new(),
-        );
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"hello");
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"world");
-        assert!(framed.next().await.is_none());
+#[karmaio::test]
+async fn split_halves_run_in_separate_tasks() {
+    let (listener, addr) = bind();
+    let server = spawn_local(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let (mut reader, mut writer) = Framed::new(socket, LengthDelimitedCodec::new()).split();
+        while let Some(frame) = reader.next().await {
+            writer.send(frame.unwrap().freeze()).await.unwrap();
+        }
+        writer.close().await.unwrap();
     });
-}
 
-#[test]
-fn framed_line_delimited_round_trip() {
-    let mut rt = Runtime::new().unwrap();
-    rt.block_on(async {
-        let mut framed = Framed::new(
-            mock! {},
-            MockWrite { data: Vec::new() },
-            BytesCodec::new(),
-            LineDelimited::new(),
-        );
-        framed.send(b"one".to_vec()).await.unwrap();
-        framed.send(b"two".to_vec()).await.unwrap();
-        framed.flush().await.unwrap();
-        let parts = match framed.try_into_parts() {
-            Ok(parts) => parts,
-            Err(_) => panic!("completed duplex must be settled"),
-        };
-        let mut framed = Framed::new(
-            mock! { Ok(parts.writer.data) },
-            MockWrite { data: Vec::new() },
-            BytesCodec::new(),
-            LineDelimited::new(),
-        );
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"one");
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"two");
-        assert!(framed.next().await.is_none());
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let (mut reader, mut writer) = Framed::new(stream, LengthDelimitedCodec::new()).split();
+    let sender = spawn_local(async move {
+        for frame in [&b"a"[..], b"bb", b"ccc"] {
+            writer.feed(Bytes::from_static(frame)).await.unwrap();
+        }
+        writer.close().await.unwrap();
     });
-}
 
-#[test]
-fn framed_line_eof_without_trailing_delimiter() {
-    let mut rt = Runtime::new().unwrap();
-    rt.block_on(async {
-        // No trailing newline on the last line.
-        let mock = mock! {
-            Ok(b"one\ntwo".to_vec()),
-        };
-        let mut framed = FramedRead::new(mock, BytesCodec::new(), LineDelimited::new());
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"one");
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"two");
-        assert!(framed.next().await.is_none());
-    });
-}
-
-#[test]
-fn framed_length_eof_with_partial_frame_errors() {
-    let mut rt = Runtime::new().unwrap();
-    rt.block_on(async {
-        let mock = mock! {
-            Ok(b"\x00\x00\x00\x05hel".to_vec()),
-        };
-        let mut framed = FramedRead::new(mock, BytesCodec::new(), LengthDelimited::new());
-        let err = framed.next().await.unwrap().unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
-    });
-}
-
-#[test]
-fn read_parts_round_trip() {
-    Runtime::new().unwrap().block_on(async {
-        // Two 1-byte frames: 5 bytes each = 10 bytes total, fits in 16-byte reserve.
-        let mock = mock! { Ok(b"\0\0\0\x01A\0\0\0\x01B".to_vec()) };
-        let mut framed = FramedRead::new(mock, BytesCodec::new(), LengthDelimited::new());
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"A");
-
-        let parts = match framed.try_into_parts() {
-            Ok(parts) => parts,
-            Err(_) => panic!("completed reader must be settled"),
-        };
-        assert_eq!(&parts.read_buf[parts.unread.clone()], b"\0\0\0\x01B");
-
-        let mut framed = match FramedRead::from_parts(parts) {
-            Ok(f) => f,
-            Err(_) => panic!("valid parts must reconstruct"),
-        };
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"B");
-        assert!(framed.next().await.is_none());
-    });
-}
-
-#[test]
-fn read_parts_rejects_invalid_range() {
-    let mock = mock! { Ok(vec![]) };
-    let framed = FramedRead::new(mock, BytesCodec::new(), LengthDelimited::new());
-    let mut parts = match framed.try_into_parts() {
-        Ok(parts) => parts,
-        Err(_) => panic!("new reader must be settled"),
-    };
-    let start = 5;
-    let end = 2;
-    parts.unread = start..end; // start > end
-    assert!(FramedRead::from_parts(parts).is_err());
-}
-
-#[test]
-fn write_parts_round_trip() {
-    Runtime::new().unwrap().block_on(async {
-        let mut framed = FramedWrite::new(
-            MockWrite { data: Vec::new() },
-            BytesCodec::new(),
-            LengthDelimited::new(),
-        );
-        framed.send(b"hi".to_vec()).await.unwrap();
-
-        let parts = match framed.try_into_parts() {
-            Ok(p) => p,
-            Err(_) => panic!("writer must be settled"),
-        };
-        assert!(parts.buffer.is_empty());
-
-        let mut framed = FramedWrite::from_parts(parts);
-        framed.send(b"there".to_vec()).await.unwrap();
-        framed.close().await.unwrap();
-
-        // Recover the writer and verify via a fresh reader.
-        let parts = match framed.try_into_parts() {
-            Ok(p) => p,
-            Err(_) => panic!("writer must be settled"),
-        };
-        let mock = mock! { Ok(parts.io.data) };
-        let mut reader = FramedRead::new(mock, BytesCodec::new(), LengthDelimited::new());
-        assert_eq!(reader.next().await.unwrap().unwrap(), b"hi");
-        assert_eq!(reader.next().await.unwrap().unwrap(), b"there");
-    });
-}
-
-#[test]
-fn duplex_parts_round_trip() {
-    Runtime::new().unwrap().block_on(async {
-        // Write side: encode and write to a buffer.
-        let mut framed = Framed::new(
-            mock! {},
-            MockWrite { data: Vec::new() },
-            BytesCodec::new(),
-            LengthDelimited::new(),
-        );
-        framed.send(b"A".to_vec()).await.unwrap();
-        framed.send(b"B".to_vec()).await.unwrap();
-        framed.flush().await.unwrap();
-        let w = match framed.try_into_parts() {
-            Ok(parts) => parts.writer,
-            Err(_) => panic!("completed duplex must be settled"),
-        };
-        assert_eq!(&w.data[..], b"\0\0\0\x01A\0\0\0\x01B");
-
-        // Read side: decompose and recompose, verifying buffer preservation.
-        let mock = mock! { Ok(w.data.clone()) };
-        let mut framed = Framed::new(
-            mock,
-            MockWrite { data: Vec::new() },
-            BytesCodec::new(),
-            LengthDelimited::new(),
-        );
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"A");
-
-        let parts = match framed.try_into_parts() {
-            Ok(parts) => parts,
-            Err(_) => panic!("completed duplex must be settled"),
-        };
-        let mut framed = match Framed::from_parts(parts) {
-            Ok(f) => f,
-            Err(_) => panic!("valid parts must reconstruct"),
-        };
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"B");
-        assert!(framed.next().await.is_none());
-    });
-}
-
-#[test]
-fn duplex_parts_rejects_invalid_range() {
-    let mock = mock! { Ok(vec![]) };
-    let framed = Framed::new(
-        mock,
-        MockWrite { data: Vec::new() },
-        BytesCodec::new(),
-        LengthDelimited::new(),
-    );
-    let mut parts = match framed.try_into_parts() {
-        Ok(parts) => parts,
-        Err(_) => panic!("new duplex must be settled"),
-    };
-    let start = 5;
-    let end = 2;
-    parts.unread = start..end;
-    assert!(Framed::from_parts(parts).is_err());
-}
-
-#[test]
-fn dropped_next_resumes_the_same_completion_read() {
-    Runtime::new().unwrap().block_on(async {
-        let (reader, read_calls, _) = PendingIo::new(b"\0\0\0\x01A".to_vec());
-        let mut framed = FramedRead::new(reader, BytesCodec::new(), LengthDelimited::new());
-
-        let mut next = Box::pin(framed.next());
-        poll_once(next.as_mut()).await;
-        drop(next);
-
-        assert!(framed.is_reading());
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"A");
-        assert_eq!(read_calls.get(), 1);
-    });
-}
-
-#[test]
-fn dropped_send_resumes_before_writing_the_next_frame() {
-    Runtime::new().unwrap().block_on(async {
-        let (writer, _, write_calls) = PendingIo::new(Vec::new());
-        let mut framed = FramedWrite::new(writer, BytesCodec::new(), LineDelimited::new());
-
-        let mut send = Box::pin(framed.send(b"A".to_vec()));
-        poll_once(send.as_mut()).await;
-        drop(send);
-
-        assert!(framed.is_writing());
-        framed.send(b"B".to_vec()).await.unwrap();
-        let parts = match framed.try_into_parts() {
-            Ok(parts) => parts,
-            Err(_) => panic!("writes must be settled"),
-        };
-        assert_eq!(parts.io.written, b"A\nB\n");
-        assert_eq!(write_calls.get(), 2);
-    });
-}
-
-#[test]
-fn duplex_directions_progress_independently_after_cancellation() {
-    Runtime::new().unwrap().block_on(async {
-        let (reader, read_calls, _) = PendingIo::new(b"in\n".to_vec());
-        let (writer, _, write_calls) = PendingIo::new(Vec::new());
-        let mut framed = Framed::new(reader, writer, BytesCodec::new(), LineDelimited::new());
-
-        let mut next = Box::pin(framed.next());
-        poll_once(next.as_mut()).await;
-        drop(next);
-        assert!(framed.is_reading());
-        assert!(framed.reader_ref().is_none());
-        assert!(framed.writer_ref().is_some());
-
-        let mut send = Box::pin(framed.send(b"out".to_vec()));
-        poll_once(send.as_mut()).await;
-        drop(send);
-        assert!(framed.is_reading());
-        assert!(framed.is_writing());
-        assert!(framed.reader_ref().is_none());
-        assert!(framed.writer_ref().is_none());
-
-        let settled = framed.into_parts().await;
-        settled.read_result.unwrap();
-        settled.write_result.unwrap();
-        assert_eq!(&settled.parts.read_buf[settled.parts.unread.clone()], b"in\n");
-        assert_eq!(settled.parts.writer.written, b"out\n");
-        assert_eq!(read_calls.get(), 1);
-        assert_eq!(write_calls.get(), 1);
-    });
-}
-
-#[test]
-fn fixed_initialized_write_buffer_returns_an_error() {
-    Runtime::new().unwrap().block_on(async {
-        let mut framed = FramedWrite::with_buffer(
-            MockWrite { data: Vec::new() },
-            BytesCodec::new(),
-            LineDelimited::new(),
-            [0_u8; 4],
-        );
-        let error = framed.send(b"x".to_vec()).await.unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-    });
-}
-
-#[test]
-fn framing_errors_terminate_until_parts_are_rebuilt() {
-    Runtime::new().unwrap().block_on(async {
-        let mock = mock! {
-            Ok(b"four".to_vec()),
-            Ok(b"\nok\n".to_vec()),
-        };
-        let mut framed = FramedRead::new(mock, BytesCodec::new(), LineDelimited::new_with_max_length(3));
-
-        let error = framed.next().await.unwrap().unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert!(framed.next().await.is_none());
-        assert_eq!(framed.read_buffer(), Some(&b"four"[..]));
-
-        let mut parts = match framed.try_into_parts() {
-            Ok(parts) => parts,
-            Err(_) => panic!("errored reads are settled"),
-        };
-        parts.read_buf.clear();
-        parts.unread = 0..0;
-        let mut framed = match FramedRead::from_parts(parts) {
-            Ok(framed) => framed,
-            Err(_) => panic!("repaired parts are valid"),
-        };
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"");
-        assert_eq!(framed.next().await.unwrap().unwrap(), b"ok");
-    });
-}
-
-#[test]
-fn settled_write_errors_preserve_the_encoded_frame() {
-    Runtime::new().unwrap().block_on(async {
-        let mut framed = FramedWrite::new(
-            PendingErrorWrite { pending: true },
-            BytesCodec::new(),
-            LineDelimited::new(),
-        );
-        let mut send = Box::pin(framed.send(b"frame".to_vec()));
-        poll_once(send.as_mut()).await;
-        drop(send);
-
-        let settled = framed.into_parts().await;
-        assert_eq!(settled.write_result.unwrap_err().kind(), io::ErrorKind::Other);
-        assert_eq!(settled.parts.buffer, b"frame\n");
-    });
+    let mut echoed = Vec::new();
+    while let Some(frame) = reader.next().await {
+        echoed.push(frame.unwrap());
+    }
+    assert_eq!(echoed, [&b"a"[..], b"bb", b"ccc"]);
+    sender.await.unwrap();
+    server.await.unwrap();
 }

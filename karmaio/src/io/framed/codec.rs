@@ -1,81 +1,61 @@
+//! Decoder and encoder traits.
+
 use std::io;
 
-use crate::{
-    buf::{IoBuf, IoBufMut, IoBufMutExt, Slice},
-    io::framed::buffer::append,
-};
+use bytes::BytesMut;
 
-/// Encodes typed values into an owned buffer (payload only; framing is separate).
+/// Turns received bytes into items.
 ///
-/// The buffer is expected to be cleared by the caller before `encode`. On success,
-/// all initialized bytes are treated as payload content for [`super::frame::Framer::enclose`].
-pub trait Encoder<Item, B: IoBufMut> {
-    /// Error type returned during encoding. Must be constructible from I/O errors
-    /// so framed write paths can unify codec and I/O failures.
-    type Error: From<io::Error>;
-
-    /// Encode `item` into `buf` as raw payload bytes (no framing).
-    fn encode(&mut self, item: Item, buf: &mut B) -> Result<(), Self::Error>;
-}
-
-/// Decodes a complete payload view into a typed value.
+/// A framed reader calls [`decode`](Self::decode) whenever it holds unread bytes,
+/// and again after each item even if none are left,
+/// so a decoder may buffer items of its own (for example, several
+/// messages inflated from one compressed frame) and hand them out without further input:
 ///
-/// The slice is the frame payload only
-/// (prefix/suffix framing already stripped by the [`super::frame::Framer`]).
-pub trait Decoder<B: IoBuf> {
-    /// The type of decoded frames.
+/// - Return `Ok(Some(item))` after removing the item's bytes from `src`,
+///   typically with [`BytesMut::split_to`], which hands the payload out
+///   without copying.
+/// - Return `Ok(None)` when more input is needed. Calling
+///   [`BytesMut::reserve`] first tells the reader how much to read next.
+/// - An item need not be a whole message: a decoder may return a head, then
+///   body chunks, so large bodies never have to fit in memory.
+///
+/// A decoder may also consume bytes without producing an item (skipped
+/// padding, a discarded oversized line) and still return `Ok(None)`.
+pub trait Decoder {
+    /// Items produced by this decoder.
     type Item;
 
-    /// Error type returned during decoding.
+    /// Errors produced by this decoder. I/O errors from the transport are
+    /// converted into it.
     type Error: From<io::Error>;
 
-    /// Decode one complete payload.
-    fn decode(&mut self, buf: &Slice<B>) -> Result<Self::Item, Self::Error>;
+    /// Attempts to decode one item from `src`.
+    fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, Self::Error>;
 
-    /// Called when the underlying stream has reached EOF and residual bytes remain
-    /// (or after all complete frames have been drained).
+    /// Decodes after the transport has reached end of stream.
     ///
-    /// The default implementation returns `Ok(None)` if `buf` is empty, otherwise
-    /// decodes once via [`Decoder::decode`]. Override when finalization frames must
-    /// differ from mid-stream decoding.
-    fn decode_eof(&mut self, buf: &Slice<B>) -> Result<Option<Self::Item>, Self::Error> {
-        if buf.is_empty() {
-            Ok(None)
-        } else {
-            self.decode(buf).map(Some)
+    /// Readers call this repeatedly until it returns `Ok(None)`. The default
+    /// calls [`decode`](Self::decode) and reports bytes left over as an
+    /// `UnexpectedEof` error.
+    fn decode_eof(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, Self::Error> {
+        match self.decode(src)? {
+            Some(item) => Ok(Some(item)),
+            None if src.is_empty() => Ok(None),
+            None => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "bytes remaining on stream").into()),
         }
     }
 }
 
-/// A trivial codec that treats frame payloads as raw byte vectors.
+/// Writes items into an output buffer.
 ///
-/// Useful for length-delimited or line-framed binary/text transport without an
-/// additional serialization layer.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct BytesCodec;
+///  A framed writer calls [`encode`](Self::encode) to append each item to its write buffer
+/// and writes the buffer out in batches. If `encode` fails, the writer
+/// discards whatever it appended, so a failed item never reaches the wire.
+pub trait Encoder<Item> {
+    /// Errors produced by this encoder. I/O errors from the transport are
+    /// converted into it.
+    type Error: From<io::Error>;
 
-impl BytesCodec {
-    /// Creates a new [`BytesCodec`].
-    #[inline]
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl<B: IoBufMut + IoBufMutExt> Encoder<Vec<u8>, B> for BytesCodec {
-    type Error = io::Error;
-
-    fn encode(&mut self, item: Vec<u8>, buf: &mut B) -> Result<(), Self::Error> {
-        append(buf, &item)?;
-        Ok(())
-    }
-}
-
-impl<B: IoBuf> Decoder<B> for BytesCodec {
-    type Item = Vec<u8>;
-    type Error = io::Error;
-
-    fn decode(&mut self, buf: &Slice<B>) -> Result<Self::Item, Self::Error> {
-        Ok(buf.to_vec())
-    }
+    /// Appends `item` to `dst`.
+    fn encode(&mut self, item: Item, dst: &mut BytesMut) -> Result<(), Self::Error>;
 }

@@ -7,6 +7,21 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 
 ## [Unreleased]
 
+### Added
+
+- `io::framed::Decoder` and `io::framed::Encoder` (with `bytes`).
+- `io::framed::LengthDelimitedCodec`, `LinesCodec` and `BytesCodec`.
+- `io::framed::FramedRead`, `FramedWrite` and `Framed` (with `bytes`): framed adapters on completion I/O.
+- `Sink::feed` queues an item without flushing, so callers can queue many items and flush once.
+
+### Changed
+
+- `SinkExt::send_all` feeds every item and flushes once, instead of sending each item.
+
+### Removed
+
+- **Breaking:** The `Framer`-based framed adapters (`Framed`, `FramedRead`, `FramedWrite`, `Framer`, `Decoder`, `Encoder`, and the provided framers and codecs). They are replaced by the `io::framed` module.
+
 ## [0.1.1] - 2026-11-30
 
 ### Added

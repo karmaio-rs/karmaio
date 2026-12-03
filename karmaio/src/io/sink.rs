@@ -16,6 +16,16 @@ pub trait Sink<Item> {
     /// Send an item into the sink.
     async fn send(&mut self, item: Item) -> Result<(), Self::Error>;
 
+    /// Queue an item without flushing it.
+    ///
+    /// A buffering sink accepts the item into its buffer, writing earlier
+    /// output only when the buffer is full, so callers can queue many items
+    /// and [`flush`](Self::flush) once. The default implementation calls
+    /// [`send`](Self::send).
+    async fn feed(&mut self, item: Item) -> Result<(), Self::Error> {
+        self.send(item).await
+    }
+
     /// Flush any remaining buffered output from this sink.
     async fn flush(&mut self) -> Result<(), Self::Error>;
 
@@ -29,6 +39,11 @@ impl<T, S: ?Sized + Sink<T>> Sink<T> for &mut S {
     #[inline]
     async fn send(&mut self, item: T) -> Result<(), Self::Error> {
         (**self).send(item).await
+    }
+
+    #[inline]
+    async fn feed(&mut self, item: T) -> Result<(), Self::Error> {
+        (**self).feed(item).await
     }
 
     #[inline]
@@ -47,13 +62,13 @@ impl<T, S: ?Sized + Sink<T>> Sink<T> for &mut S {
 /// Futures are `!Send` by design in this share-nothing runtime.
 #[allow(async_fn_in_trait)]
 pub trait SinkExt<Item>: Sink<Item> {
-    /// Sends all items from `stream` into this sink, then flushes.
+    /// Feeds all items from `stream` into this sink, then flushes once.
     async fn send_all<S>(&mut self, stream: &mut S) -> Result<(), Self::Error>
     where
         S: Stream<Item = Item> + ?Sized,
     {
         while let Some(item) = stream.next().await {
-            self.send(item).await?;
+            self.feed(item).await?;
         }
         self.flush().await
     }

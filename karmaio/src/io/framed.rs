@@ -1,44 +1,56 @@
-//! Framed and streaming I/O adapters for completion-based transports.
+//! Framed protocols over completion-based transports.
 //!
-//! This module layers framing and codecs on top of [`crate::io::AsyncRead`] /
-//! [`crate::io::AsyncWrite`], using owned buffers suitable for io_uring / IOCP /
-//! kqueue completion models.
+//! - [`Decoder`] turns bytes in a [`bytes::BytesMut`] into items, splitting
+//!   payloads off without copying. Items may be parts of a message, so large
+//!   bodies can be streamed as chunks.
+//! - [`Encoder`] appends items to a [`bytes::BytesMut`].
+//! - [`FramedRead`] is a [`Stream`] of decoded items, [`FramedWrite`] is a
+//!   [`Sink`] of items to encode, and [`Framed`] is both over one connection.
 //!
-//! # Overview
+//! Underneath, the adapters are completion-native. Buffers move into each
+//! operation and come back with its result, and every in-flight operation is
+//! kept inside its adapter, so a dropped `next()` or `send()` loses nothing
+//! and a pending read never blocks a write. Readers cap retained bytes and,
+//! on Linux, wait through managed receives when idle.
 //!
-//! - [`crate::io::Stream`] / [`crate::io::Sink`]: pure-async stream and sink traits
-//! - [`Framer`]: byte-level frame layout (length prefix, delimiters, …)
-//! - [`Encoder`] / [`Decoder`]: payload ↔ typed messages
-//! - [`FramedRead`] / [`FramedWrite`] / [`Framed`]: combined adapters
+//! Provided codecs: [`LengthDelimitedCodec`], [`LinesCodec`] and
+//! [`BytesCodec`].
 //!
-//! The buffer type parameter defaults to `Vec<u8>` but is generic over
-//! [`crate::buf::IoBufMut`] + [`crate::buf::IoBufMutExt`] so future buffer types
-//! (e.g. `bytes::BytesMut`) can plug in without changing codec APIs.
+//! # Example
 //!
-//! # Duplex transports
+//! ```
+//! use bytes::Bytes;
+//! use karmaio::io::{Sink, Stream};
+//! use karmaio::io::framed::{FramedRead, FramedWrite, LengthDelimitedCodec};
 //!
-//! [`Framed`] requires reader and writer halves that can make progress
-//! independently. [`crate::tls::ClientTlsStream`] and
-//! [`crate::tls::ServerTlsStream`] do not currently provide such halves, so
-//! they cannot be used with combined [`Framed`]. A lock-backed split is not a
-//! substitute in a completion-based runtime: a pending read would hold the
-//! lock across its operation and could prevent a required write indefinitely.
-//! Use a directional [`FramedRead`] or [`FramedWrite`] when only one direction
-//! is needed. Combined framed TLS requires future TLS-level duplex support.
+//! karmaio::Runtime::new().unwrap().block_on(async {
+//!     let mut writer = FramedWrite::new(Vec::new(), LengthDelimitedCodec::new());
+//!     writer.feed(Bytes::from_static(b"hello")).await.unwrap();
+//!     writer.send(Bytes::from_static(b"world")).await.unwrap();
+//!     let wire = writer.try_into_parts().unwrap().io;
+//!
+//!     let wire: &'static [u8] = Box::leak(wire.into_boxed_slice());
+//!     let mut reader = FramedRead::new(wire, LengthDelimitedCodec::new());
+//!     assert_eq!(reader.next().await.unwrap().unwrap(), "hello");
+//!     assert_eq!(reader.next().await.unwrap().unwrap(), "world");
+//!     assert!(reader.next().await.is_none());
+//! });
+//! ```
+//!
+//! [`Stream`]: crate::io::Stream
+//! [`Sink`]: crate::io::Sink
 
-use std::{future::Future, pin::Pin};
-
-pub(super) type PinBoxFuture<T> = Pin<Box<dyn Future<Output = T>>>;
-
-mod buffer;
 mod codec;
-mod frame;
 mod framed_read;
 mod framed_rw;
 mod framed_write;
+mod length_delimited;
+mod lines;
+mod read_buf;
 
-pub use codec::{BytesCodec, Decoder, Encoder};
-pub use frame::{AnyDelimited, CharDelimited, Frame, Framer, LengthDelimited, LineDelimited, NoopFramer};
-pub use framed_read::{FramedRead, FramedReadParts, SettledFramedReadParts};
-pub use framed_rw::{Framed, FramedParts, SettledFramedParts};
-pub use framed_write::{FramedWrite, FramedWriteParts, SettledFramedWriteParts};
+pub use codec::{Decoder, Encoder};
+pub use framed_read::{FramedRead, FramedReadParts};
+pub use framed_rw::Framed;
+pub use framed_write::{FramedWrite, FramedWriteParts};
+pub use length_delimited::{Builder as LengthDelimitedCodecBuilder, LengthDelimitedCodec};
+pub use lines::{BytesCodec, LinesCodec, LinesCodecError};

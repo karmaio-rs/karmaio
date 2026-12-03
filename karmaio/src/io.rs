@@ -9,18 +9,15 @@
 //! Wrap before the operation's first poll; cancellation scopes affect karmaio
 //! I/O submissions, not arbitrary futures or independently spawned tasks.
 
-mod framed;
+#[cfg(feature = "bytes")]
+#[cfg_attr(docsrs, doc(cfg(feature = "bytes")))]
+pub mod framed;
 mod read;
 mod sink;
 mod split;
 mod stream;
 mod write;
 
-pub use framed::{
-    AnyDelimited, BytesCodec, CharDelimited, Decoder, Encoder, Frame, Framed, FramedParts, FramedRead, FramedReadParts,
-    FramedWrite, FramedWriteParts, Framer, LengthDelimited, LineDelimited, NoopFramer, SettledFramedParts,
-    SettledFramedReadParts, SettledFramedWriteParts,
-};
 #[cfg(all(target_os = "linux", feature = "net"))]
 #[cfg_attr(docsrs, doc(cfg(all(target_os = "linux", feature = "net"))))]
 pub use read::ManagedReader;

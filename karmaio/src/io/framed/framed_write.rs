@@ -1,366 +1,314 @@
-use std::{io, mem};
+//! Framed writer: an encoder feeding a buffer written in batches.
 
-use crate::{
-    buf::{IoBuf, IoBufMut, IoBufMutExt},
-    io::{
-        AsyncWrite, AsyncWriteExt, Sink,
-        framed::{PinBoxFuture, codec::Encoder, frame::Framer},
-    },
+use std::{
+    fmt,
+    future::{Future, poll_fn},
+    io, mem,
+    pin::Pin,
+    task::{Context, Poll, ready},
 };
 
-pub(super) struct WriteCompletion<W, B> {
-    io: W,
-    buffer: B,
-    result: io::Result<()>,
+use bytes::BytesMut;
+
+use crate::io::{AsyncWrite, AsyncWriteExt, Sink, framed::Encoder};
+
+/// Default buffered bytes at which `feed` writes before accepting more.
+const DEFAULT_BACKPRESSURE_BOUNDARY: usize = 8 * 1024;
+
+type IoOp<W> = Pin<Box<dyn Future<Output = (W, io::Result<()>)>>>;
+
+enum WriteState<W> {
+    Idle(W),
+    Writing(IoOp<W>),
+    Flushing(IoOp<W>),
+    Closing(IoOp<W>),
+    Poisoned,
 }
 
-pub(super) enum WriteIoState<W, B> {
-    Idle { io: W, buffer: B },
-    Writing(PinBoxFuture<WriteCompletion<W, B>>),
-    Transitioning,
-}
-
-impl<W, B> WriteIoState<W, B> {
-    pub(super) fn io(&self) -> Option<&W> {
-        match self {
-            Self::Idle { io, .. } => Some(io),
-            Self::Writing(_) | Self::Transitioning => None,
-        }
-    }
-
-    pub(super) fn io_mut(&mut self) -> Option<&mut W> {
-        match self {
-            Self::Idle { io, .. } => Some(io),
-            Self::Writing(_) | Self::Transitioning => None,
-        }
-    }
-
-    pub(super) fn buffer(&self) -> Option<&B> {
-        match self {
-            Self::Idle { buffer, .. } => Some(buffer),
-            Self::Writing(_) | Self::Transitioning => None,
-        }
-    }
-
-    pub(super) fn buffer_mut(&mut self) -> Option<&mut B> {
-        match self {
-            Self::Idle { buffer, .. } => Some(buffer),
-            Self::Writing(_) | Self::Transitioning => None,
-        }
-    }
-
-    pub(super) fn is_writing(&self) -> bool {
-        matches!(self, Self::Writing(_))
-    }
-}
-
-/// Lossless components of a settled [`FramedWrite`].
+/// Components of a settled [`FramedWrite`].
 #[derive(Debug)]
-pub struct FramedWriteParts<W, C, F, B> {
+pub struct FramedWriteParts<W, E> {
     /// Underlying transport.
     pub io: W,
-    /// Payload encoder.
-    pub codec: C,
-    /// Byte-level framer.
-    pub framer: F,
-    /// Reusable write scratch buffer, retaining the encoded frame after a
-    /// failed write.
-    pub buffer: B,
+    /// The encoder.
+    pub encoder: E,
+    /// Encoded bytes not yet written.
+    pub write_buf: BytesMut,
 }
 
-/// Result of settling and decomposing a [`FramedWrite`].
-#[derive(Debug)]
-pub struct SettledFramedWriteParts<W, C, F, B> {
-    /// Recovered writer components.
-    pub parts: FramedWriteParts<W, C, F, B>,
-    /// Result of the retained write, if one was active.
-    pub write_result: io::Result<()>,
-}
-
-/// A completion-native framed writer.
+/// A [`Sink`] that encodes items into a buffer and writes it to a
+/// completion-based transport.
 ///
-/// An in-flight owned-buffer write is retained in the adapter.
-/// Dropping [`Sink::send`] pauses that operation; the next sink method resumes it before starting more work.
-pub struct FramedWrite<W, C, F, B = Vec<u8>> {
-    pub(super) codec: C,
-    pub(super) framer: F,
-    state: WriteIoState<W, B>,
+/// [`Sink::feed`] only encodes, and the buffer is written once it reaches the backpressure boundary
+/// (`feed` waits for that write) or when the writer is flushed. [`Sink::send`] feeds and
+/// then flushes. A failed encode is truncated away, so it never reaches the wire.
+///
+/// Each write moves the encoded bytes into the operation as one owned buffer,
+/// and later items are encoded into a fresh one, so a write in flight never
+/// shares memory with the encoder. The operation is kept inside the writer:
+/// dropping a `feed()`, `send()` or `flush()` future pauses the write instead
+/// of losing it.
+pub struct FramedWrite<W, E> {
+    state: WriteState<W>,
+    encoder: E,
+    buffer: BytesMut,
+    backpressure_boundary: usize,
+    unflushed: bool,
+    closed: bool,
 }
 
-impl<W, C, F> FramedWrite<W, C, F, Vec<u8>> {
-    /// Creates a new framed writer with an empty scratch buffer.
-    pub fn new(io: W, codec: C, framer: F) -> Self {
+impl<W, E> FramedWrite<W, E> {
+    /// Creates a writer with an 8 KiB backpressure boundary.
+    pub fn new(io: W, encoder: E) -> Self {
         Self {
-            codec,
-            framer,
-            state: WriteIoState::Idle { io, buffer: Vec::new() },
+            state: WriteState::Idle(io),
+            encoder,
+            buffer: BytesMut::new(),
+            backpressure_boundary: DEFAULT_BACKPRESSURE_BOUNDARY,
+            unflushed: false,
+            closed: false,
         }
     }
 
-    /// Creates a new framed writer with the given scratch capacity.
-    pub fn with_capacity(io: W, codec: C, framer: F, capacity: usize) -> Self {
-        Self {
-            codec,
-            framer,
-            state: WriteIoState::Idle {
-                io,
-                buffer: Vec::with_capacity(capacity),
-            },
-        }
-    }
-}
-
-impl<W, C, F, B> FramedWrite<W, C, F, B>
-where
-    B: IoBufMut + IoBufMutExt,
-{
-    /// Creates a framed writer using the provided scratch buffer.
-    pub fn with_buffer(io: W, codec: C, framer: F, buffer: B) -> Self {
-        Self {
-            codec,
-            framer,
-            state: WriteIoState::Idle { io, buffer },
-        }
+    /// Rebuilds a writer from parts, keeping their unwritten bytes.
+    pub fn from_parts(parts: FramedWriteParts<W, E>) -> Self {
+        let mut writer = Self::new(parts.io, parts.encoder);
+        writer.buffer = parts.write_buf;
+        writer
     }
 
-    /// Returns the transport when no write is in progress.
+    /// Returns the buffered bytes at which `feed` writes before
+    /// accepting more.
     #[inline]
-    pub fn get_ref(&self) -> Option<&W> {
-        self.state.io()
+    pub fn backpressure_boundary(&self) -> usize {
+        self.backpressure_boundary
     }
 
-    /// Returns the transport mutably when no write is in progress.
+    /// Sets the buffered bytes at which `feed` writes before accepting
+    /// more.
     #[inline]
-    pub fn get_mut(&mut self) -> Option<&mut W> {
-        self.state.io_mut()
-    }
-
-    /// Returns whether an owned-buffer write is retained by the adapter.
-    #[inline]
-    pub fn is_writing(&self) -> bool {
-        self.state.is_writing()
+    pub fn set_backpressure_boundary(&mut self, boundary: usize) {
+        self.backpressure_boundary = boundary;
     }
 
     /// Returns the encoder.
     #[inline]
-    pub fn codec(&self) -> &C {
-        &self.codec
+    pub fn encoder(&self) -> &E {
+        &self.encoder
     }
 
     /// Returns the encoder mutably.
     #[inline]
-    pub fn codec_mut(&mut self) -> &mut C {
-        &mut self.codec
+    pub fn encoder_mut(&mut self) -> &mut E {
+        &mut self.encoder
     }
 
-    /// Returns the framer.
+    /// Returns the encoded bytes not yet handed to a write.
     #[inline]
-    pub fn framer(&self) -> &F {
-        &self.framer
+    pub fn write_buffer(&self) -> &BytesMut {
+        &self.buffer
     }
 
-    /// Returns the framer mutably.
+    /// Returns the encoded bytes not yet handed to a write, mutably.
     #[inline]
-    pub fn framer_mut(&mut self) -> &mut F {
-        &mut self.framer
+    pub fn write_buffer_mut(&mut self) -> &mut BytesMut {
+        &mut self.buffer
     }
 
-    /// Returns the write scratch bytes when no write is in progress.
+    /// Returns `true` while a write, flush or close is in flight.
+    #[inline]
+    pub fn is_writing(&self) -> bool {
+        !matches!(self.state, WriteState::Idle(_))
+    }
+
+    /// Returns the transport, or `None` while an operation is in flight.
+    pub fn get_ref(&self) -> Option<&W> {
+        match &self.state {
+            WriteState::Idle(io) => Some(io),
+            _ => None,
+        }
+    }
+
+    /// Returns the transport mutably, or `None` while an operation is in
+    /// flight.
+    pub fn get_mut(&mut self) -> Option<&mut W> {
+        match &mut self.state {
+            WriteState::Idle(io) => Some(io),
+            _ => None,
+        }
+    }
+
+    /// Decomposes the writer if no operation is in flight.
     ///
-    /// The slice is empty after a successful write and retains the complete
-    /// encoded frame after a failed write.
-    #[inline]
-    pub fn write_buffer(&self) -> Option<&[u8]> {
-        self.state.buffer().map(IoBuf::as_init)
-    }
-
-    /// Returns the write scratch buffer mutably when no write is in progress.
-    #[inline]
-    pub fn write_buffer_mut(&mut self) -> Option<&mut B> {
-        self.state.buffer_mut()
-    }
-
-    /// Maps the encoder while preserving retained I/O state.
-    pub fn map_codec<C2>(self, map: impl FnOnce(C) -> C2) -> FramedWrite<W, C2, F, B> {
-        FramedWrite {
-            codec: map(self.codec),
-            framer: self.framer,
-            state: self.state,
-        }
-    }
-
-    /// Maps the framer while preserving retained I/O state.
-    pub fn map_framer<F2>(self, map: impl FnOnce(F) -> F2) -> FramedWrite<W, C, F2, B> {
-        FramedWrite {
-            codec: self.codec,
-            framer: map(self.framer),
-            state: self.state,
-        }
-    }
-
-    /// Decomposes the writer immediately if no write is in progress.
-    pub fn try_into_parts(self) -> Result<FramedWriteParts<W, C, F, B>, Self> {
+    /// # Errors
+    ///
+    /// Returns the writer unchanged while an operation is in flight; use
+    /// [`into_parts`](Self::into_parts) to wait for it.
+    // The error is the writer itself, handed back so nothing is lost; boxing
+    // it would only add an allocation to the failure path.
+    #[allow(clippy::result_large_err)]
+    pub fn try_into_parts(self) -> Result<FramedWriteParts<W, E>, Self> {
         match self.state {
-            WriteIoState::Idle { io, buffer } => Ok(FramedWriteParts {
+            WriteState::Idle(io) => Ok(FramedWriteParts {
                 io,
-                codec: self.codec,
-                framer: self.framer,
-                buffer,
+                encoder: self.encoder,
+                write_buf: self.buffer,
             }),
-            WriteIoState::Writing(future) => Err(Self {
-                codec: self.codec,
-                framer: self.framer,
-                state: WriteIoState::Writing(future),
-            }),
-            WriteIoState::Transitioning => unreachable!("framed writer was left in transition"),
+            state => Err(Self { state, ..self }),
         }
     }
 
-    /// Rebuilds a writer from settled components.
-    pub fn from_parts(parts: FramedWriteParts<W, C, F, B>) -> Self {
-        Self {
-            codec: parts.codec,
-            framer: parts.framer,
-            state: WriteIoState::Idle {
-                io: parts.io,
-                buffer: parts.buffer,
-            },
-        }
-    }
-}
-
-impl<W, C, F, B> FramedWrite<W, C, F, B> {
-    /// Settles any retained write and recovers all components.
-    pub async fn into_parts(mut self) -> SettledFramedWriteParts<W, C, F, B> {
-        let write_result = settle_write(&mut self.state).await.unwrap_or(Ok(()));
-        let WriteIoState::Idle { io, buffer } = self.state else {
-            unreachable!("framed writer did not settle")
+    /// Waits for any in-flight operation to finish, then decomposes the
+    /// writer.
+    ///
+    /// The second value is the settled operation's result, or `Ok(())` when
+    /// none was in flight.
+    pub async fn into_parts(mut self) -> (FramedWriteParts<W, E>, io::Result<()>) {
+        let result = match mem::replace(&mut self.state, WriteState::Poisoned) {
+            WriteState::Writing(op) | WriteState::Flushing(op) | WriteState::Closing(op) => {
+                let (io, result) = op.await;
+                self.state = WriteState::Idle(io);
+                result
+            }
+            state => {
+                self.state = state;
+                Ok(())
+            }
         };
-        SettledFramedWriteParts {
-            parts: FramedWriteParts {
-                io,
-                codec: self.codec,
-                framer: self.framer,
-                buffer,
-            },
-            write_result,
+        let parts = self.try_into_parts().ok().expect("writer settled before decomposing");
+        (parts, result)
+    }
+}
+
+impl<W: AsyncWrite + 'static, E> FramedWrite<W, E> {
+    /// Drives the in-flight operation, if any, to completion.
+    fn poll_settle(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let (io, result) = match &mut self.state {
+            WriteState::Idle(_) => return Poll::Ready(Ok(())),
+            WriteState::Writing(op) => ready!(op.as_mut().poll(cx)),
+            WriteState::Flushing(op) => {
+                let (io, result) = ready!(op.as_mut().poll(cx));
+                self.unflushed &= result.is_err();
+                (io, result)
+            }
+            WriteState::Closing(op) => {
+                let (io, result) = ready!(op.as_mut().poll(cx));
+                self.closed = result.is_ok();
+                (io, result)
+            }
+            WriteState::Poisoned => unreachable!("framed writer left in a poisoned state"),
+        };
+        self.state = WriteState::Idle(io);
+        Poll::Ready(result)
+    }
+
+    fn take_io(&mut self) -> W {
+        match mem::replace(&mut self.state, WriteState::Poisoned) {
+            WriteState::Idle(io) => io,
+            _ => unreachable!("framed writer started an operation while busy"),
+        }
+    }
+
+    /// Hands the buffered bytes to a write. Later items go into a new buffer.
+    fn start_write(&mut self) {
+        let mut io = self.take_io();
+        let bytes = self.buffer.split().freeze();
+        self.unflushed = true;
+        self.state = WriteState::Writing(Box::pin(async move {
+            let (result, _bytes) = io.write_all(bytes).await.into_parts();
+            (io, result.map(drop))
+        }));
+    }
+
+    fn start_flush(&mut self) {
+        let mut io = self.take_io();
+        self.state = WriteState::Flushing(Box::pin(async move {
+            let result = io.flush().await;
+            (io, result)
+        }));
+    }
+
+    fn start_close(&mut self) {
+        let mut io = self.take_io();
+        self.state = WriteState::Closing(Box::pin(async move {
+            let result = io.shutdown().await;
+            (io, result)
+        }));
+    }
+
+    fn poll_capacity(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        loop {
+            ready!(self.poll_settle(cx))?;
+            if self.buffer.len() < self.backpressure_boundary {
+                return Poll::Ready(Ok(()));
+            }
+            self.start_write();
+        }
+    }
+
+    fn poll_write_out(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        loop {
+            ready!(self.poll_settle(cx))?;
+            if !self.buffer.is_empty() {
+                self.start_write();
+            } else if self.unflushed {
+                self.start_flush();
+            } else {
+                return Poll::Ready(Ok(()));
+            }
+        }
+    }
+
+    fn poll_shutdown(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        loop {
+            ready!(self.poll_write_out(cx))?;
+            if self.closed {
+                return Poll::Ready(Ok(()));
+            }
+            self.start_close();
+            ready!(self.poll_settle(cx))?;
         }
     }
 }
 
-impl<W, C, F, B, Item> Sink<Item> for FramedWrite<W, C, F, B>
+impl<W, E, I> Sink<I> for FramedWrite<W, E>
 where
     W: AsyncWrite + 'static,
-    C: Encoder<Item, B>,
-    F: Framer<B>,
-    B: IoBufMut + IoBufMutExt + 'static,
+    E: Encoder<I>,
 {
-    type Error = C::Error;
+    type Error = E::Error;
 
-    async fn send(&mut self, item: Item) -> Result<(), Self::Error> {
-        send_item(&mut self.state, &mut self.codec, &mut self.framer, item).await
+    /// Encodes `item`, then writes and flushes everything buffered.
+    async fn send(&mut self, item: I) -> Result<(), Self::Error> {
+        self.feed(item).await?;
+        self.flush().await
+    }
+
+    /// Encodes `item` into the buffer. If the buffer is at the backpressure
+    /// boundary, earlier output is written first.
+    async fn feed(&mut self, item: I) -> Result<(), Self::Error> {
+        poll_fn(|cx| self.poll_capacity(cx)).await?;
+        let len = self.buffer.len();
+        self.encoder
+            .encode(item, &mut self.buffer)
+            .inspect_err(|_| self.buffer.truncate(len))
     }
 
     async fn flush(&mut self) -> Result<(), Self::Error> {
-        flush_write(&mut self.state).await.map_err(Into::into)
+        Ok(poll_fn(|cx| self.poll_write_out(cx)).await?)
     }
 
     async fn close(&mut self) -> Result<(), Self::Error> {
-        close_write(&mut self.state).await.map_err(Into::into)
+        Ok(poll_fn(|cx| self.poll_shutdown(cx)).await?)
     }
 }
 
-pub(super) async fn send_item<W, C, F, B, Item>(
-    state: &mut WriteIoState<W, B>,
-    codec: &mut C,
-    framer: &mut F,
-    item: Item,
-) -> Result<(), C::Error>
-where
-    W: AsyncWrite + 'static,
-    C: Encoder<Item, B>,
-    F: Framer<B>,
-    B: IoBufMut + IoBufMutExt + 'static,
-{
-    if let Some(result) = settle_write(state).await {
-        result.map_err(C::Error::from)?;
+impl<W, E: fmt::Debug> fmt::Debug for FramedWrite<W, E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FramedWrite")
+            .field("encoder", &self.encoder)
+            .field("buffered", &self.buffer.len())
+            .field("writing", &self.is_writing())
+            .finish_non_exhaustive()
     }
-
-    let buffer = state.buffer_mut().expect("framed writer was not idle after settling");
-    buffer.clear();
-    if !IoBuf::as_init(buffer).is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "framed write buffers must support an empty initialized state",
-        )
-        .into());
-    }
-    if let Err(error) = codec.encode(item, buffer) {
-        buffer.clear();
-        return Err(error);
-    }
-    if let Err(error) = framer.enclose(buffer) {
-        buffer.clear();
-        return Err(error.into());
-    }
-
-    let previous = mem::replace(state, WriteIoState::Transitioning);
-    let WriteIoState::Idle { mut io, buffer } = previous else {
-        unreachable!("framed writer was not idle after encoding")
-    };
-    *state = WriteIoState::Writing(Box::pin(async move {
-        let (result, mut buffer) = io.write_all(buffer).await.into_parts();
-        if result.is_ok() {
-            buffer.clear();
-        }
-        WriteCompletion {
-            io,
-            buffer,
-            result: result.map(|_| ()),
-        }
-    }));
-    settle_write(state)
-        .await
-        .expect("write was just started")
-        .map_err(Into::into)
-}
-
-pub(super) async fn flush_write<W, B>(state: &mut WriteIoState<W, B>) -> io::Result<()>
-where
-    W: AsyncWrite,
-{
-    if let Some(result) = settle_write(state).await {
-        result?;
-    }
-    state
-        .io_mut()
-        .expect("settled writer is missing its transport")
-        .flush()
-        .await
-}
-
-pub(super) async fn close_write<W, B>(state: &mut WriteIoState<W, B>) -> io::Result<()>
-where
-    W: AsyncWrite,
-{
-    flush_write(state).await?;
-    state
-        .io_mut()
-        .expect("settled writer is missing its transport")
-        .shutdown()
-        .await
-}
-
-pub(super) async fn settle_write<W, B>(state: &mut WriteIoState<W, B>) -> Option<io::Result<()>> {
-    let completion = match state {
-        WriteIoState::Writing(future) => future.as_mut().await,
-        WriteIoState::Idle { .. } => return None,
-        WriteIoState::Transitioning => unreachable!("framed writer was left in transition"),
-    };
-    let result = completion.result;
-    *state = WriteIoState::Idle {
-        io: completion.io,
-        buffer: completion.buffer,
-    };
-    Some(result)
 }

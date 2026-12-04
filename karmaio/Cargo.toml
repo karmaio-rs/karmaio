@@ -23,7 +23,7 @@ rust-version.workspace = true
 default = []
 
 # Enable every optional subsystem.
-full = ["fs", "macros", "net", "process", "signal", "bytes", "memmap2", "tls"]
+full = ["fs", "macros", "net", "process", "signal", "sync", "bytes", "memmap2", "tls"]
 
 # Asynchronous filesystem APIs (`karmaio::fs`) and path/file driver ops.
 # On Windows, pulls in file-system Win32 APIs used by open/stat/path ops.
@@ -43,6 +43,10 @@ process = ["windows-sys/Win32_Storage_FileSystem"]
 # OS signal / Ctrl-C handling (`karmaio::signal`).
 # On Windows, enables console control handler APIs.
 signal = ["windows-sys/Win32_System_Console"]
+
+# Async synchronization primitives (`karmaio::sync`): thread-safe `shared` and single-threaded `local`
+# flavours of mutexes, semaphores, notifications and channels.
+sync = []
 
 # `IoBuf` / `IoBufMut` impls for `bytes::{Bytes, BytesMut}`.
 bytes = ["dep:bytes"]

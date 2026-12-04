@@ -9,7 +9,7 @@ use crate::{
     task::{join, state::State, vtable::VTable},
 };
 
-use super::{header::Header, trailer::Trailer, utils::UnsafeCellExt};
+use super::{header::Header, trailer::Trailer};
 
 pub(crate) enum Stage<F: Future> {
     Running(F),
@@ -42,27 +42,20 @@ impl<F: Future, S: Schedule> InternalTask<F, S> {
     }
 
     // Functions related to managing the future
-    pub(crate) fn stage_with_mut<R>(&self, f: impl FnOnce(*mut Stage<F>) -> R) -> R {
-        self.future.with_mut(f)
-    }
-
     fn set_stage(&self, stage: Stage<F>) {
-        unsafe { self.stage_with_mut(|ptr| *ptr = stage) }
+        // SAFETY: The callers' contract (see `drop_future_or_output` and `store_output`) guarantees
+        // exclusive access to the stage.
+        unsafe { *self.future.get() = stage };
     }
 
     pub(crate) fn poll(&self, mut cx: Context<'_>) -> Poll<F::Output> {
-        let res = {
-            self.stage_with_mut(|ptr| {
-                let future = match unsafe { &mut *ptr } {
-                    Stage::Running(future) => future,
-                    _ => unreachable!("error: unexpected stage"),
-                };
-
-                let future = unsafe { Pin::new_unchecked(future) };
-
-                future.poll(&mut cx)
-            })
+        // SAFETY: Only the thread that transitioned the task to running polls it, so its access to
+        // the stage is exclusive.
+        let Stage::Running(future) = (unsafe { &mut *self.future.get() }) else {
+            unreachable!("error: unexpected stage");
         };
+        // SAFETY: The future lives in the task allocation and is never moved before it is dropped.
+        let res = unsafe { Pin::new_unchecked(future) }.poll(&mut cx);
 
         if res.is_ready() {
             self.drop_future_or_output();
@@ -97,14 +90,10 @@ impl<F: Future, S: Schedule> InternalTask<F, S> {
     ///
     /// The caller must ensure it is safe to mutate the `stage` field.
     pub(crate) fn take_output(&self) -> join::Result<F::Output> {
-        use std::mem;
-
-        self.stage_with_mut(|ptr| {
-            // Safety:: the caller ensures mutual exclusion to the field.
-            match mem::replace(unsafe { &mut *ptr }, Stage::Consumed) {
-                Stage::Finished(output) => output,
-                _ => panic!("error: JoinHandle polled after completion"),
-            }
-        })
+        // SAFETY: The caller ensures mutual exclusion to the field.
+        match std::mem::replace(unsafe { &mut *self.future.get() }, Stage::Consumed) {
+            Stage::Finished(output) => output,
+            _ => panic!("error: JoinHandle polled after completion"),
+        }
     }
 }

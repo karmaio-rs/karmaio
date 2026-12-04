@@ -81,7 +81,8 @@ impl Scheduler {
     }
 
     pub(crate) fn run_task(&self, task: Task<ScheduleHandle>) {
-        let id = task.run();
+        // Every task poll starts with a fresh cooperative budget.
+        let id = crate::runtime::coop::budget(|| task.run());
         let finished = self.owned.borrow().get(&id).is_some_and(OwnedTask::is_finished);
         if finished {
             let owned = self.owned.borrow_mut().remove(&id);

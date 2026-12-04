@@ -78,7 +78,7 @@ impl<T> Deref for WriteHalf<'_, T> {
 // Owned splitting
 // ---------------------------------------------------------------------------
 
-/// Owned read half of a stream, created by [`IntoOwnedSplit::into_split`].
+/// Owned read half of a stream, created by [`IntoOwnedSplit::into_split`](crate::io::IntoOwnedSplit::into_split).
 ///
 /// The half owns the socket and can be moved into its own local task.
 /// Reunite it with a matching write half via [`OwnedReadHalf::reunite`].
@@ -120,7 +120,7 @@ impl<T> AsyncReadManaged for OwnedReadHalf<T> {
     }
 }
 
-/// Owned write half of a stream, created by [`IntoOwnedSplit::into_split`].
+/// Owned write half of a stream, created by [`IntoOwnedSplit::into_split`](crate::io::IntoOwnedSplit::into_split).
 ///
 /// The half owns the socket and can be moved into its own local task.
 /// Dropping the half shuts down the write direction of the connection

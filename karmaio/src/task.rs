@@ -11,7 +11,6 @@ pub(crate) mod join;
 pub(crate) mod raw;
 pub(crate) mod state;
 pub(crate) mod trailer;
-mod utils;
 mod vtable;
 pub(crate) mod waker;
 

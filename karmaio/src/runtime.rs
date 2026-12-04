@@ -74,6 +74,7 @@ use crate::task::Task;
 
 pub mod blocking;
 mod cancel;
+pub mod coop;
 pub mod local;
 
 pub use crate::io::StreamExt;

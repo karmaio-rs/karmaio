@@ -12,7 +12,6 @@ use crate::{
         join::JoinError,
         state::{Snapshot, TransitionToIdle, TransitionToRunning},
         trailer::Trailer,
-        utils::UnsafeCellExt,
         waker::waker_ref,
     },
 };
@@ -187,12 +186,6 @@ fn drop_join_handle<F: Future, S: Schedule>(ptr: NonNull<Header>) {
 /// using `Box::new`.
 fn dealloc<F: Future, S: Schedule>(ptr: NonNull<Header>) {
     let internal_task_ptr: NonNull<InternalTask<F, S>> = ptr.cast();
-    let internal_task = unsafe { internal_task_ptr.as_ref() };
-
-    // Observe that we expect to have mutable access to these objects
-    // Because we are going to drop them.
-    internal_task.trailer.waker.with_mut(|_| ());
-    internal_task.future.with_mut(|_| ());
 
     // Safety: The caller of this method just transitioned our ref-count to
     // zero, so it is our responsibility to release the allocation.

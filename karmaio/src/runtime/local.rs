@@ -167,7 +167,8 @@ impl Runtime {
                             }
 
                             // Check main future
-                            if let std::task::Poll::Ready(output) = root.as_mut().poll(&mut root_context) {
+                            let root_poll = crate::runtime::coop::budget(|| root.as_mut().poll(&mut root_context));
+                            if let std::task::Poll::Ready(output) = root_poll {
                                 return output;
                             }
 
@@ -296,6 +297,12 @@ where
         let driver = handle.upgrade().expect("spawn_blocking: driver has been dropped");
         spawn_blocking_task(driver.blocking_pool(), driver.wakeup(), f)
     })
+}
+
+/// Returns `true` while the current thread is driving a karmaio runtime.
+#[cfg(feature = "sync")]
+pub(crate) fn in_runtime_context() -> bool {
+    CURRENT_SCHEDULER.is_set()
 }
 
 /// Spawns a `!Send` future onto the current local runtime, returning a

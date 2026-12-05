@@ -494,7 +494,12 @@ impl<T: UringMultishotOperation + 'static> Stream for MultiOp<T> {
     type Item = T::Item;
 
     async fn next(&mut self) -> Option<Self::Item> {
-        MultiOpNext { op: self }.await
+        // Completions queue on the stream's own request, so a dropped `next`
+        // loses nothing: hide the request from stream combinators' settle
+        // scopes.
+        let mut next = MultiOpNext { op: self };
+        std::future::poll_fn(|cx| crate::driver::helpers::scopes::drop_safe(|| std::pin::Pin::new(&mut next).poll(cx)))
+            .await
     }
 }
 

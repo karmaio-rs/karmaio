@@ -84,6 +84,16 @@ impl ReadDir {
     }
 }
 
+/// Yields each entry, or an error reading the directory. See
+/// [`ReadDir::next_entry`].
+impl crate::io::Stream for ReadDir {
+    type Item = io::Result<DirEntry>;
+
+    async fn next(&mut self) -> Option<Self::Item> {
+        self.next_entry().await.transpose()
+    }
+}
+
 impl fmt::Debug for ReadDir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ReadDir").finish_non_exhaustive()

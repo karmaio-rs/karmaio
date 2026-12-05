@@ -169,6 +169,24 @@ impl From<io::Error> for LinesCodecError {
 }
 
 /// Whatever bytes arrive, as owned chunks; encoding writes each buffer as-is.
+///
+/// With [`FramedRead`](crate::io::framed::FramedRead), this turns any
+/// [`AsyncRead`](crate::io::AsyncRead) into a stream of the chunks it reads.
+/// Call `freeze` on a chunk for an immutable `Bytes`.
+///
+/// ```
+/// # karmaio::Runtime::new().unwrap().block_on(async {
+/// use karmaio::io::{
+///     Stream,
+///     framed::{BytesCodec, FramedRead},
+/// };
+///
+/// let mut chunks = FramedRead::new(&b"hello"[..], BytesCodec::new());
+/// let chunk = chunks.next().await.unwrap().unwrap().freeze();
+/// assert_eq!(chunk, "hello");
+/// assert!(chunks.next().await.is_none());
+/// # });
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BytesCodec;
 

@@ -86,7 +86,10 @@ impl<T, O> OpSlot<T, O> {
         match self {
             Self::Idle(_) => Poll::Ready(None),
             Self::Busy(op) => {
-                let (state, output) = std::task::ready!(op.as_mut().poll(cx));
+                // The operation lives in the slot and survives a dropped caller,
+                // so stream combinators must not cancel it to settle a race.
+                let (state, output) =
+                    std::task::ready!(crate::driver::helpers::scopes::drop_safe(|| op.as_mut().poll(cx)));
                 *self = Self::Idle(state);
                 Poll::Ready(Some(output))
             }

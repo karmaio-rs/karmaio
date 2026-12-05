@@ -17,7 +17,7 @@ mod op_slot;
 mod read;
 mod sink;
 mod split;
-mod stream;
+pub mod stream;
 mod util;
 mod write;
 
@@ -31,6 +31,9 @@ pub use read::{
 pub use sink::{Sink, SinkExt};
 pub use split::{IntoOwnedSplit, ReuniteError, ReuniteErrorKind, ReuniteOwned};
 pub use stream::{Stream, StreamExt};
+#[cfg(feature = "stream")]
+#[cfg_attr(docsrs, doc(cfg(feature = "stream")))]
+pub use util::StreamReader;
 pub use util::{
     Chain, Delimited, Empty, Lines, Repeat, Stderr, Stdin, Stdout, Take, copy, copy_bidirectional,
     copy_bidirectional_with_sizes, empty, repeat, stderr, stdin, stdout,

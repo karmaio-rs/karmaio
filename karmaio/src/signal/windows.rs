@@ -73,6 +73,15 @@ impl Future for CtrlC {
     }
 }
 
+/// Yields once per (coalesced) Ctrl-C. Never ends.
+impl crate::io::Stream for CtrlC {
+    type Item = ();
+
+    async fn next(&mut self) -> Option<()> {
+        std::future::poll_fn(|cx| self.poll_recv(cx)).await.ok()
+    }
+}
+
 /// Return a future that completes on the next Ctrl-C.
 ///
 /// # Examples

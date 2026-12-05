@@ -6,6 +6,8 @@ mod empty;
 mod lines;
 mod repeat;
 mod stdio;
+#[cfg(feature = "stream")]
+mod stream_reader;
 mod take;
 
 pub use chain::Chain;
@@ -14,6 +16,8 @@ pub use empty::{Empty, empty};
 pub use lines::{Delimited, Lines};
 pub use repeat::{Repeat, repeat};
 pub use stdio::{Stderr, Stdin, Stdout, stderr, stdin, stdout};
+#[cfg(feature = "stream")]
+pub use stream_reader::StreamReader;
 pub use take::Take;
 
 /// Buffer size used by the copy helpers when none is given.

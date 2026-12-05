@@ -59,6 +59,20 @@ impl Interval {
     }
 }
 
+/// Yields the instant of each tick, forever. See [`Interval::tick`].
+impl crate::io::Stream for Interval {
+    type Item = Instant;
+
+    async fn next(&mut self) -> Option<Instant> {
+        Some(self.tick().await)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (usize::MAX, None)
+    }
+}
+
 /// Creates new [`Interval`] that yields with interval of `period`. The first
 /// tick completes immediately.
 ///

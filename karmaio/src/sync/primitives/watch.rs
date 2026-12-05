@@ -922,6 +922,18 @@ async fn changed_impl<T>(shared: &Inner<T>, version: &mut Version) -> Result<(),
     }
 }
 
+// Yields each value the receiver has not seen yet, and ends once the sender
+// is gone. A receiver starts with the current value marked seen, so call
+// `mark_changed` first to yield it too.
+impl<T: Clone> crate::io::Stream for Receiver<T> {
+    type Item = T;
+
+    async fn next(&mut self) -> Option<T> {
+        self.changed().await.ok()?;
+        Some(self.borrow_and_update().clone())
+    }
+}
+
 impl<T> Clone for Receiver<T> {
     fn clone(&self) -> Self {
         let version = self.version;

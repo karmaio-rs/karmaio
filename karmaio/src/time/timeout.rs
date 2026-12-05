@@ -13,6 +13,12 @@ use super::sleep::{sleep, sleep_until};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Elapsed(());
 
+impl Elapsed {
+    pub(crate) const fn new() -> Self {
+        Self(())
+    }
+}
+
 impl Display for Elapsed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("deadline has elapsed")
@@ -38,7 +44,7 @@ pub async fn timeout<F: Future>(duration: Duration, future: F) -> Result<F::Outp
         }
 
         if delay.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(Err(Elapsed(())));
+            return Poll::Ready(Err(Elapsed::new()));
         }
 
         Poll::Pending
@@ -66,7 +72,7 @@ pub async fn timeout_at<F: Future>(deadline: Instant, future: F) -> Result<F::Ou
         }
 
         if delay.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(Err(Elapsed(())));
+            return Poll::Ready(Err(Elapsed::new()));
         }
 
         Poll::Pending

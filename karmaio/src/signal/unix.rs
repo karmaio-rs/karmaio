@@ -210,6 +210,15 @@ impl Signal {
     }
 }
 
+/// Yields once per (coalesced) delivery of the signal. Never ends.
+impl crate::io::Stream for Signal {
+    type Item = ();
+
+    async fn next(&mut self) -> Option<()> {
+        self.recv().await.ok()
+    }
+}
+
 impl Drop for Signal {
     fn drop(&mut self) {
         unregister(self.kind, self.key);
@@ -248,6 +257,15 @@ impl Future for CtrlC {
         // pinned reference, only project to the inner `Signal`.
         let this = unsafe { self.get_unchecked_mut() };
         this.signal.poll_recv(cx)
+    }
+}
+
+/// Yields once per (coalesced) Ctrl-C. Never ends.
+impl crate::io::Stream for CtrlC {
+    type Item = ();
+
+    async fn next(&mut self) -> Option<()> {
+        self.signal.next().await
     }
 }
 

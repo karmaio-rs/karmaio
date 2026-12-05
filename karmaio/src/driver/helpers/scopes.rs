@@ -20,33 +20,87 @@ pub(crate) struct ScopeId {
     entry: u64,
 }
 
+/// What one entry of the scope stack contributes to an operation submitted
+/// beneath it.
+#[derive(Clone, Copy)]
+enum FrameKind {
+    /// A user cancellation scope. Always applies.
+    Cancel(ScopeId),
+    /// A settle scope installed by a stream combinator around a `next()` that
+    /// may lose a race. Applies only to operations that are lost when their
+    /// future is dropped.
+    #[cfg(feature = "stream")]
+    Settle(ScopeId),
+    /// Marks the operations submitted beneath it as owned by something that
+    /// keeps them alive across a dropped future, such as an adapter's
+    /// `OpSlot` or a multishot stream. Settle scopes outside this frame skip
+    /// them, because dropping the future loses nothing.
+    #[cfg(feature = "stream")]
+    DropSafe,
+}
+
 struct ScopeFrame {
-    id: ScopeId,
+    kind: FrameKind,
     parent: Option<NonNull<ScopeFrame>>,
 }
 
 scoped_thread_local!(static CURRENT_SCOPE: ScopeFrame);
 
-/// Push `id` for the duration of `f`. Nested combinators form a linked stack.
-pub(crate) fn with_scope<R>(id: ScopeId, f: impl FnOnce() -> R) -> R {
+fn push_frame<R>(kind: FrameKind, f: impl FnOnce() -> R) -> R {
     let parent = CURRENT_SCOPE
         .is_set()
         .then(|| CURRENT_SCOPE.with(|current| NonNull::from(current)));
-    let frame = ScopeFrame { id, parent };
+    let frame = ScopeFrame { kind, parent };
     CURRENT_SCOPE.set(&frame, f)
 }
 
-/// Call `f` for every cancellation scope wrapping the current poll.
+/// Push `id` for the duration of `f`. Nested combinators form a linked stack.
+pub(crate) fn with_scope<R>(id: ScopeId, f: impl FnOnce() -> R) -> R {
+    push_frame(FrameKind::Cancel(id), f)
+}
+
+/// Push a settle scope for the duration of `f`. See [`FrameKind::Settle`].
+#[cfg(feature = "stream")]
+pub(crate) fn with_settle_scope<R>(id: ScopeId, f: impl FnOnce() -> R) -> R {
+    push_frame(FrameKind::Settle(id), f)
+}
+
+/// Run `f` with the operations it submits hidden from enclosing settle
+/// scopes. See `FrameKind::DropSafe`. Without the `stream` feature there are
+/// no settle scopes, and this just runs `f`.
+#[inline]
+pub(crate) fn drop_safe<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(feature = "stream")]
+    if CURRENT_SCOPE.is_set() {
+        return push_frame(FrameKind::DropSafe, f);
+    }
+    f()
+}
+
+/// Call `f` for every scope that applies to an operation submitted from the
+/// current poll.
 pub(crate) fn for_each_current_scope(mut f: impl FnMut(ScopeId)) {
     if CURRENT_SCOPE.is_set() {
         CURRENT_SCOPE.with(|current| {
             let mut frame = Some(NonNull::from(current));
+            #[cfg(feature = "stream")]
+            let mut drop_safe = false;
             while let Some(pointer) = frame {
                 // Safety: every frame is stack-owned by a currently active
                 // `CURRENT_SCOPE.set` call. Parent frames outlive nested calls,
                 // and the chain is only walked synchronously during that scope.
                 let current = unsafe { pointer.as_ref() };
-                f(current.id);
+                match current.kind {
+                    FrameKind::Cancel(id) => f(id),
+                    #[cfg(feature = "stream")]
+                    FrameKind::Settle(id) => {
+                        if !drop_safe {
+                            f(id);
+                        }
+                    }
+                    #[cfg(feature = "stream")]
+                    FrameKind::DropSafe => drop_safe = true,
+                }
                 frame = current.parent;
             }
         });
@@ -100,7 +154,9 @@ enum Scope {
         ops: HashSet<OpKey>,
         waiters: HashMap<WaiterId, Waker>,
     },
-    Cancelled,
+    /// Cancellation was requested. Keeps counting the attached operations
+    /// that have not completed yet, for [`ScopeTable::in_flight`].
+    Cancelled { in_flight: usize },
 }
 
 /// Identity of one `CancellationToken::cancelled` registration.
@@ -264,7 +320,7 @@ impl ScopeTable {
 
     pub(crate) fn is_cancelled(&self, id: ScopeId) -> bool {
         match self.get(id) {
-            Some(Scope::Cancelled) | None => true,
+            Some(Scope::Cancelled { .. }) | None => true,
             Some(Scope::Active { .. }) => false,
         }
     }
@@ -280,12 +336,16 @@ impl ScopeTable {
                 waiters: Vec::new(),
             };
         };
-        match std::mem::replace(scope, Scope::Cancelled) {
+        let in_flight = match scope {
+            Scope::Active { ops, .. } => ops.len(),
+            Scope::Cancelled { in_flight } => *in_flight,
+        };
+        match std::mem::replace(scope, Scope::Cancelled { in_flight }) {
             Scope::Active { ops, waiters } => ScopeCancel {
                 ops: ops.into_iter().collect(),
                 waiters: waiters.into_values().collect(),
             },
-            Scope::Cancelled => ScopeCancel {
+            Scope::Cancelled { .. } => ScopeCancel {
                 ops: Vec::new(),
                 waiters: Vec::new(),
             },
@@ -297,7 +357,7 @@ impl ScopeTable {
             Some(Scope::Active { ops, .. }) => {
                 ops.insert(key);
             }
-            Some(Scope::Cancelled) | None => return AttachResult::Cancelled,
+            Some(Scope::Cancelled { .. }) | None => return AttachResult::Cancelled,
         }
         self.attachments.entry(key).or_insert(AttachedScopes::Empty).insert(id);
         AttachResult::Attached
@@ -309,9 +369,24 @@ impl ScopeTable {
             return;
         };
         for id in attached.iter() {
-            if let Some(Scope::Active { ops, .. }) = self.get_mut(id) {
-                ops.remove(&key);
+            match self.get_mut(id) {
+                Some(Scope::Active { ops, .. }) => {
+                    ops.remove(&key);
+                }
+                Some(Scope::Cancelled { in_flight }) => *in_flight = in_flight.saturating_sub(1),
+                None => {}
             }
+        }
+    }
+
+    /// Number of attached operations that have not completed yet, before or
+    /// after cancellation. A missing or stale id has none.
+    #[cfg(feature = "stream")]
+    pub(crate) fn in_flight(&self, id: ScopeId) -> usize {
+        match self.get(id) {
+            Some(Scope::Active { ops, .. }) => ops.len(),
+            Some(Scope::Cancelled { in_flight }) => *in_flight,
+            None => 0,
         }
     }
 
@@ -319,7 +394,7 @@ impl ScopeTable {
     pub(crate) fn subscribe(&mut self, id: ScopeId, registration: Option<WaiterId>, waker: Waker) -> ScopeSubscribe {
         if let Some(registration) = registration {
             match self.get_mut(id) {
-                Some(Scope::Cancelled) | None => {
+                Some(Scope::Cancelled { .. }) | None => {
                     return ScopeSubscribe {
                         result: SubscribeResult::Ready,
                         deferred_drop: Some(waker),
@@ -347,7 +422,7 @@ impl ScopeTable {
             .checked_add(1)
             .expect("cancellation waiter identity exhausted");
         match self.get_mut(id) {
-            Some(Scope::Cancelled) | None => ScopeSubscribe {
+            Some(Scope::Cancelled { .. }) | None => ScopeSubscribe {
                 result: SubscribeResult::Ready,
                 deferred_drop: Some(waker),
             },
@@ -374,7 +449,7 @@ impl ScopeTable {
     pub(crate) fn waiter_count(&self, id: ScopeId) -> usize {
         match self.get(id) {
             Some(Scope::Active { waiters, .. }) => waiters.len(),
-            Some(Scope::Cancelled) | None => 0,
+            Some(Scope::Cancelled { .. }) | None => 0,
         }
     }
 
@@ -463,6 +538,28 @@ mod tests {
         let _ = table.cancel(id);
         table.detach(key);
         assert!(table.is_cancelled(id));
+    }
+
+    #[cfg(feature = "stream")]
+    #[test]
+    fn in_flight_counts_ops_until_they_detach_even_after_cancel() {
+        let mut table = ScopeTable::new();
+        let id = table.insert();
+        let mut ops = OpTable::new(4).unwrap();
+        let (first, second) = (ops.insert("first").unwrap(), ops.insert("second").unwrap());
+        table.attach(id, first);
+        table.attach(id, second);
+        assert_eq!(table.in_flight(id), 2);
+
+        let _ = table.cancel(id);
+        assert_eq!(table.in_flight(id), 2);
+        table.detach(first);
+        assert_eq!(table.in_flight(id), 1);
+        table.detach(second);
+        assert_eq!(table.in_flight(id), 0);
+
+        let _ = table.remove(id);
+        assert_eq!(table.in_flight(id), 0);
     }
 
     #[test]

@@ -156,6 +156,11 @@ impl Driver {
         self.scopes.borrow().is_cancelled(id)
     }
 
+    #[cfg(feature = "stream")]
+    pub(crate) fn scope_in_flight(&self, id: helpers::scopes::ScopeId) -> usize {
+        self.scopes.borrow().in_flight(id)
+    }
+
     pub(crate) fn subscribe_scope(
         &self,
         id: helpers::scopes::ScopeId,
@@ -390,6 +395,11 @@ impl Handle {
         self.upgrade()
             .map(|driver| driver.scope_is_cancelled(id))
             .unwrap_or(true)
+    }
+
+    #[cfg(feature = "stream")]
+    pub(crate) fn scope_in_flight(&self, id: helpers::scopes::ScopeId) -> usize {
+        self.upgrade().map(|driver| driver.scope_in_flight(id)).unwrap_or(0)
     }
 
     pub(crate) fn subscribe_scope(

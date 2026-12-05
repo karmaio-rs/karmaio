@@ -151,9 +151,20 @@ impl SetLen for bytes::BytesMut {
 #[cfg_attr(docsrs, doc(cfg(feature = "bytes")))]
 impl IoBufMut for bytes::BytesMut {
     fn as_uninit(&mut self) -> &mut [MaybeUninit<u8>] {
-        let ptr = self.as_mut_ptr().cast::<MaybeUninit<u8>>();
-        let capacity = self.capacity();
-        // Safety: a BytesMut allocation is valid for `capacity` elements and
+        // `as_mut_ptr` goes through `Deref`, so its pointer may only access
+        // the first `len` bytes. `spare_capacity_mut` builds its slice from
+        // the allocation's raw pointer instead, and with the length at zero
+        // that slice starts at the beginning and spans the whole capacity.
+        let len = self.len();
+        // Safety: shrinking the length to zero exposes no uninitialized bytes.
+        unsafe { bytes::BytesMut::set_len(self, 0) };
+        let spare = self.spare_capacity_mut();
+        let (ptr, capacity) = (spare.as_mut_ptr(), spare.len());
+        // Safety: restores the original length, whose bytes are still
+        // initialized; only the length field changes, not the buffer.
+        unsafe { bytes::BytesMut::set_len(self, len) };
+        // Safety: `ptr` is valid for `capacity` elements of the allocation,
+        // which `self` keeps borrowed for the returned lifetime, and
         // MaybeUninit permits access to both initialized and spare bytes.
         unsafe { std::slice::from_raw_parts_mut(ptr, capacity) }
     }

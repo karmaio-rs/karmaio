@@ -63,7 +63,7 @@ unsafe impl<B: IoBuf> UringOperation for Send<B> {
         let ptr = self.buf.as_init().as_ptr();
         let len = self.buf.as_init().len();
 
-        opcode::Send::new(types::Fd(self.io_handle.raw_fd()), ptr, len as _).build()
+        opcode::Send::new(types::Fd(self.io_handle.raw_fd()), ptr, crate::driver::ops::op_len(len)).build()
     }
 
     fn complete(self, completion_entry: super::Completion) -> Self::Output {
@@ -90,7 +90,12 @@ impl<B: IoBuf> KqueueOperation for Send<B> {
             {
                 // Safety: the operation owns this buffer for the duration of the
                 // syscall, and the slice covers exactly its initialized bytes.
-                let buf = unsafe { std::slice::from_raw_parts(self.buf.as_init().as_ptr(), self.buf.as_init().len()) };
+                let buf = unsafe {
+                    std::slice::from_raw_parts(
+                        self.buf.as_init().as_ptr(),
+                        crate::driver::ops::op_len(self.buf.as_init().len()) as usize,
+                    )
+                };
                 rustix::net::send(&self.io_handle, buf, rustix::net::SendFlags::empty())
                     .map(|n| n as u32)
                     .map_err(std::io::Error::from)
@@ -118,7 +123,7 @@ unsafe impl<B: IoBuf> IocpOperation for Send<B> {
 
         let mut interest = Interest::new(socket as _);
         let mut bytes_sent = 0u32;
-        self.wsa_buf.len = self.buf.as_init().len() as u32;
+        self.wsa_buf.len = crate::driver::ops::op_len(self.buf.as_init().len());
         self.wsa_buf.buf = self.buf.as_init().as_ptr() as *mut u8;
 
         windows_syscall_submit_overlapped!(interest, socket, {

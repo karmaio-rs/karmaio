@@ -13,22 +13,22 @@ macro_rules! reader_trait_impl {
         $(
             /// Reads a value encoded in big-endian byte order.
             async fn $be(&mut self) -> std::io::Result<$t> {
-                let buf = Box::new([0; std::mem::size_of::<$t>()]);
-
-                let (res, buf) = self.read_exact(buf).await.into_parts();
+                // The driver boxes each operation's payload, so an inline
+                // array keeps a stable address while the read is in flight.
+                let (res, buf) = self.read_exact([0; std::mem::size_of::<$t>()]).await.into_parts();
                 res?;
 
-                Ok(<$t>::from_be_bytes(*buf))
+                Ok(<$t>::from_be_bytes(buf))
             }
 
             /// Reads a value encoded in little-endian byte order.
             async fn $le(&mut self) -> std::io::Result<$t> {
-                let buf = Box::new([0; std::mem::size_of::<$t>()]);
-
-                let (res, buf) = self.read_exact(buf).await.into_parts();
+                // The driver boxes each operation's payload, so an inline
+                // array keeps a stable address while the read is in flight.
+                let (res, buf) = self.read_exact([0; std::mem::size_of::<$t>()]).await.into_parts();
                 res?;
 
-                Ok(<$t>::from_le_bytes(*buf))
+                Ok(<$t>::from_le_bytes(buf))
             }
         )*
     };
@@ -39,7 +39,17 @@ macro_rules! reader_trait_impl {
 /// Futures are `!Send` by design in this share-nothing runtime.
 #[allow(async_fn_in_trait)]
 pub trait AsyncReadExt: AsyncRead {
-    /// Reads until the buffer's capacity is filled.
+    /// Reads until the buffer's whole writable region is filled.
+    ///
+    /// The writable region is everything [`IoBufMut::as_uninit`] exposes. For
+    /// a `Vec<u8>` that is its full capacity, not its length: a reused `Vec`
+    /// with length 4 and capacity 8 waits for 8 bytes. Slice the buffer, or
+    /// size its capacity, to the number of bytes wanted.
+    ///
+    /// # Errors
+    ///
+    /// Reports [`std::io::ErrorKind::UnexpectedEof`] if the reader ends
+    /// before the region is filled; the bytes read so far stay in the buffer.
     async fn read_exact<B: IoBufMut + 'static>(&mut self, buf: B) -> BufResult<usize, B>;
 
     /// Reads into the uninitialized tail of `buf`.

@@ -9,9 +9,11 @@
 //! Wrap before the operation's first poll; cancellation scopes affect karmaio
 //! I/O submissions, not arbitrary futures or independently spawned tasks.
 
+mod buffer;
 #[cfg(feature = "bytes")]
 #[cfg_attr(docsrs, doc(cfg(feature = "bytes")))]
 pub mod framed;
+mod op_slot;
 mod read;
 mod sink;
 mod split;

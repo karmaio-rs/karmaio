@@ -127,7 +127,7 @@ impl<T: ?Sized + AsyncWrite> AsyncWrite for &mut T {
     }
 }
 
-impl<T: ?Sized + AsyncWrite + Unpin> AsyncWrite for Box<T> {
+impl<T: ?Sized + AsyncWrite> AsyncWrite for Box<T> {
     #[inline]
     fn write<B: IoBuf>(&mut self, buf: B) -> impl Future<Output = BufResult<usize, B>> {
         (**self).write(buf)

@@ -2,28 +2,30 @@
 
 use std::{
     fmt,
-    future::{Future, poll_fn},
-    io, mem,
-    pin::Pin,
+    future::poll_fn,
+    io,
     task::{Context, Poll, ready},
 };
 
-use bytes::BytesMut;
+use bytes::{Buf, Bytes, BytesMut};
 
-use crate::io::{AsyncWrite, AsyncWriteExt, Sink, framed::Encoder};
+use crate::io::{AsyncWrite, Sink, framed::Encoder, op_slot::OpSlot, write::write_all_tracked};
 
 /// Default buffered bytes at which `feed` writes before accepting more.
 const DEFAULT_BACKPRESSURE_BOUNDARY: usize = 8 * 1024;
 
-type IoOp<W> = Pin<Box<dyn Future<Output = (W, io::Result<()>)>>>;
-
-enum WriteState<W> {
-    Idle(W),
-    Writing(IoOp<W>),
-    Flushing(IoOp<W>),
-    Closing(IoOp<W>),
-    Poisoned,
+/// Which transport operation settled, so its result can update the writer's
+/// bookkeeping.
+#[derive(Debug)]
+enum OpKind {
+    /// A write, with the bytes it did not write if it failed.
+    Write(Option<Bytes>),
+    Flush,
+    Close,
 }
+
+/// The transport, or the write, flush or close that owns it.
+type WriteSlot<W> = OpSlot<W, (OpKind, io::Result<()>)>;
 
 /// Components of a settled [`FramedWrite`].
 #[derive(Debug)]
@@ -49,8 +51,10 @@ pub struct FramedWriteParts<W, E> {
 /// dropping a `feed()`, `send()` or `flush()` future pauses the write instead
 /// of losing it.
 pub struct FramedWrite<W, E> {
-    state: WriteState<W>,
+    slot: WriteSlot<W>,
     encoder: E,
+    /// The unwritten tail of a failed write, written before `buffer`.
+    unwritten: Option<Bytes>,
     buffer: BytesMut,
     backpressure_boundary: usize,
     unflushed: bool,
@@ -61,8 +65,9 @@ impl<W, E> FramedWrite<W, E> {
     /// Creates a writer with an 8 KiB backpressure boundary.
     pub fn new(io: W, encoder: E) -> Self {
         Self {
-            state: WriteState::Idle(io),
+            slot: OpSlot::new(io),
             encoder,
+            unwritten: None,
             buffer: BytesMut::new(),
             backpressure_boundary: DEFAULT_BACKPRESSURE_BOUNDARY,
             unflushed: false,
@@ -104,6 +109,10 @@ impl<W, E> FramedWrite<W, E> {
     }
 
     /// Returns the encoded bytes not yet handed to a write.
+    ///
+    /// Bytes left over from a failed write are kept apart and written first;
+    /// they are not included here, but are included in
+    /// [`FramedWriteParts::write_buf`].
     #[inline]
     pub fn write_buffer(&self) -> &BytesMut {
         &self.buffer
@@ -118,24 +127,18 @@ impl<W, E> FramedWrite<W, E> {
     /// Returns `true` while a write, flush or close is in flight.
     #[inline]
     pub fn is_writing(&self) -> bool {
-        !matches!(self.state, WriteState::Idle(_))
+        self.slot.is_busy()
     }
 
     /// Returns the transport, or `None` while an operation is in flight.
     pub fn get_ref(&self) -> Option<&W> {
-        match &self.state {
-            WriteState::Idle(io) => Some(io),
-            _ => None,
-        }
+        self.slot.idle()
     }
 
     /// Returns the transport mutably, or `None` while an operation is in
     /// flight.
     pub fn get_mut(&mut self) -> Option<&mut W> {
-        match &mut self.state {
-            WriteState::Idle(io) => Some(io),
-            _ => None,
-        }
+        self.slot.idle_mut()
     }
 
     /// Decomposes the writer if no operation is in flight.
@@ -148,14 +151,32 @@ impl<W, E> FramedWrite<W, E> {
     // it would only add an allocation to the failure path.
     #[allow(clippy::result_large_err)]
     pub fn try_into_parts(self) -> Result<FramedWriteParts<W, E>, Self> {
-        match self.state {
-            WriteState::Idle(io) => Ok(FramedWriteParts {
+        match self.slot.into_idle() {
+            Ok(io) => Ok(FramedWriteParts {
                 io,
                 encoder: self.encoder,
-                write_buf: self.buffer,
+                write_buf: match self.unwritten {
+                    Some(unwritten) => {
+                        let mut write_buf = BytesMut::from(unwritten);
+                        write_buf.extend_from_slice(&self.buffer);
+                        write_buf
+                    }
+                    None => self.buffer,
+                },
             }),
-            state => Err(Self { state, ..self }),
+            Err(slot) => Err(Self { slot, ..self }),
         }
+    }
+
+    /// Updates the flush and close bookkeeping for a settled operation and
+    /// returns its result.
+    fn record(&mut self, (kind, result): (OpKind, io::Result<()>)) -> io::Result<()> {
+        match kind {
+            OpKind::Write(unwritten) => self.unwritten = unwritten.filter(|bytes| !bytes.is_empty()),
+            OpKind::Flush => self.unflushed &= result.is_err(),
+            OpKind::Close => self.closed = result.is_ok(),
+        }
+        result
     }
 
     /// Waits for any in-flight operation to finish, then decomposes the
@@ -164,16 +185,9 @@ impl<W, E> FramedWrite<W, E> {
     /// The second value is the settled operation's result, or `Ok(())` when
     /// none was in flight.
     pub async fn into_parts(mut self) -> (FramedWriteParts<W, E>, io::Result<()>) {
-        let result = match mem::replace(&mut self.state, WriteState::Poisoned) {
-            WriteState::Writing(op) | WriteState::Flushing(op) | WriteState::Closing(op) => {
-                let (io, result) = op.await;
-                self.state = WriteState::Idle(io);
-                result
-            }
-            state => {
-                self.state = state;
-                Ok(())
-            }
+        let result = match self.slot.settle().await {
+            Some(settled) => self.record(settled),
+            None => Ok(()),
         };
         let parts = self.try_into_parts().ok().expect("writer settled before decomposing");
         (parts, result)
@@ -183,63 +197,51 @@ impl<W, E> FramedWrite<W, E> {
 impl<W: AsyncWrite + 'static, E> FramedWrite<W, E> {
     /// Drives the in-flight operation, if any, to completion.
     fn poll_settle(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let (io, result) = match &mut self.state {
-            WriteState::Idle(_) => return Poll::Ready(Ok(())),
-            WriteState::Writing(op) => ready!(op.as_mut().poll(cx)),
-            WriteState::Flushing(op) => {
-                let (io, result) = ready!(op.as_mut().poll(cx));
-                self.unflushed &= result.is_err();
-                (io, result)
-            }
-            WriteState::Closing(op) => {
-                let (io, result) = ready!(op.as_mut().poll(cx));
-                self.closed = result.is_ok();
-                (io, result)
-            }
-            WriteState::Poisoned => unreachable!("framed writer left in a poisoned state"),
-        };
-        self.state = WriteState::Idle(io);
-        Poll::Ready(result)
-    }
-
-    fn take_io(&mut self) -> W {
-        match mem::replace(&mut self.state, WriteState::Poisoned) {
-            WriteState::Idle(io) => io,
-            _ => unreachable!("framed writer started an operation while busy"),
+        match ready!(self.slot.poll_settle(cx)) {
+            Some(settled) => Poll::Ready(self.record(settled)),
+            None => Poll::Ready(Ok(())),
         }
     }
 
-    /// Hands the buffered bytes to a write. Later items go into a new buffer.
+    /// Hands the bytes left by a failed write, or else the buffered bytes, to
+    /// a write. Later items go into a new buffer.
     fn start_write(&mut self) {
-        let mut io = self.take_io();
-        let bytes = self.buffer.split().freeze();
+        let bytes = self.unwritten.take().unwrap_or_else(|| self.buffer.split().freeze());
         self.unflushed = true;
-        self.state = WriteState::Writing(Box::pin(async move {
-            let (result, _bytes) = io.write_all(bytes).await.into_parts();
-            (io, result.map(drop))
-        }));
+        self.slot.start(|mut io| async move {
+            let mut written = 0;
+            let (result, mut bytes) = write_all_tracked(&mut io, bytes, &mut written).await.into_parts();
+            let unwritten = result.is_err().then(|| {
+                bytes.advance(written);
+                bytes
+            });
+            (io, (OpKind::Write(unwritten), result))
+        });
+    }
+
+    /// Returns the bytes waiting to be written.
+    fn pending_len(&self) -> usize {
+        self.unwritten.as_ref().map_or(0, Bytes::len) + self.buffer.len()
     }
 
     fn start_flush(&mut self) {
-        let mut io = self.take_io();
-        self.state = WriteState::Flushing(Box::pin(async move {
+        self.slot.start(|mut io| async move {
             let result = io.flush().await;
-            (io, result)
-        }));
+            (io, (OpKind::Flush, result))
+        });
     }
 
     fn start_close(&mut self) {
-        let mut io = self.take_io();
-        self.state = WriteState::Closing(Box::pin(async move {
+        self.slot.start(|mut io| async move {
             let result = io.shutdown().await;
-            (io, result)
-        }));
+            (io, (OpKind::Close, result))
+        });
     }
 
     fn poll_capacity(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         loop {
             ready!(self.poll_settle(cx))?;
-            if self.buffer.len() < self.backpressure_boundary {
+            if self.pending_len() < self.backpressure_boundary {
                 return Poll::Ready(Ok(()));
             }
             self.start_write();
@@ -249,7 +251,7 @@ impl<W: AsyncWrite + 'static, E> FramedWrite<W, E> {
     fn poll_write_out(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         loop {
             ready!(self.poll_settle(cx))?;
-            if !self.buffer.is_empty() {
+            if self.pending_len() > 0 {
                 self.start_write();
             } else if self.unflushed {
                 self.start_flush();
@@ -307,7 +309,10 @@ impl<W, E: fmt::Debug> fmt::Debug for FramedWrite<W, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FramedWrite")
             .field("encoder", &self.encoder)
-            .field("buffered", &self.buffer.len())
+            .field(
+                "buffered",
+                &(self.unwritten.as_ref().map_or(0, Bytes::len) + self.buffer.len()),
+            )
             .field("writing", &self.is_writing())
             .finish_non_exhaustive()
     }

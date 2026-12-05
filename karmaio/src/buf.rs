@@ -24,7 +24,7 @@ pub use io_vec_buf_mut::IoVectoredBufMut;
 pub use pool::PooledBuf;
 #[cfg(target_os = "linux")]
 pub(crate) use pool::{BufferPool, BufferPoolRoot, MAX_BUFFER_RING_ENTRIES};
-pub use slice::{Slice, VectoredSlice};
+pub use slice::{Slice, VectoredSlice, VectoredSliceMut};
 pub use uninit_slice::UninitSlice;
 
 /// Recovers the owned value wrapped by a buffer adapter.

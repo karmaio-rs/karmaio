@@ -2,9 +2,8 @@
 
 use std::{
     fmt,
-    future::{Future, poll_fn},
-    io, mem,
-    pin::Pin,
+    future::poll_fn,
+    io,
     task::{Context, Poll, ready},
 };
 
@@ -16,15 +15,11 @@ use crate::io::{
         Decoder,
         read_buf::{self, ReadLimits},
     },
+    op_slot::OpSlot,
 };
 
-type ReadOp<R> = Pin<Box<dyn Future<Output = (R, BytesMut, io::Result<usize>)>>>;
-
-enum ReadState<R> {
-    Idle { io: R, buf: BytesMut },
-    Reading(ReadOp<R>),
-    Poisoned,
-}
+/// The transport and its read buffer, or the read that owns them.
+type ReadSlot<R> = OpSlot<(R, BytesMut), io::Result<usize>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -68,7 +63,7 @@ pub struct FramedReadParts<R, D> {
 /// The stream ends after the transport reports end of stream and the decoder
 /// has drained the buffer, or after yielding an error.
 pub struct FramedRead<R, D> {
-    state: ReadState<R>,
+    slot: ReadSlot<R>,
     decoder: D,
     limits: ReadLimits,
     phase: Phase,
@@ -88,10 +83,7 @@ impl<R, D> FramedRead<R, D> {
     pub fn with_capacity(io: R, decoder: D, capacity: usize) -> Self {
         assert!(capacity > 0, "read capacity must be nonzero");
         Self {
-            state: ReadState::Idle {
-                io,
-                buf: BytesMut::new(),
-            },
+            slot: OpSlot::new((io, BytesMut::new())),
             decoder,
             limits: ReadLimits {
                 capacity,
@@ -105,7 +97,7 @@ impl<R, D> FramedRead<R, D> {
     /// is asked for an item before the first read.
     pub fn from_parts(parts: FramedReadParts<R, D>) -> Self {
         let mut reader = Self::new(parts.io, parts.decoder);
-        if let ReadState::Idle { buf, .. } = &mut reader.state {
+        if let Some((_, buf)) = reader.slot.idle_mut() {
             *buf = parts.read_buf;
         }
         // The parts may carry unread bytes, or a decoder that holds items.
@@ -145,46 +137,33 @@ impl<R, D> FramedRead<R, D> {
     /// Returns `true` while a read is in flight.
     #[inline]
     pub fn is_reading(&self) -> bool {
-        matches!(self.state, ReadState::Reading(_))
+        self.slot.is_busy()
     }
 
     /// Returns the transport, or `None` while a read is in flight.
     pub fn get_ref(&self) -> Option<&R> {
-        match &self.state {
-            ReadState::Idle { io, .. } => Some(io),
-            _ => None,
-        }
+        self.slot.idle().map(|(io, _)| io)
     }
 
     /// Returns the transport mutably, or `None` while a read is in flight.
     pub fn get_mut(&mut self) -> Option<&mut R> {
-        match &mut self.state {
-            ReadState::Idle { io, .. } => Some(io),
-            _ => None,
-        }
+        self.slot.idle_mut().map(|(io, _)| io)
     }
 
     /// Returns the undecoded bytes, or `None` while a read is in flight.
     pub fn read_buffer(&self) -> Option<&BytesMut> {
-        match &self.state {
-            ReadState::Idle { buf, .. } => Some(buf),
-            _ => None,
-        }
+        self.slot.idle().map(|(_, buf)| buf)
     }
 
     /// Returns the undecoded bytes mutably, or `None` while a read is in
     /// flight.
     pub fn read_buffer_mut(&mut self) -> Option<&mut BytesMut> {
-        match &mut self.state {
-            ReadState::Idle { buf, .. } => {
-                // The caller may add bytes, so ask the decoder before reading.
-                if self.phase == Phase::NeedsInput {
-                    self.phase = Phase::Decoding;
-                }
-                Some(buf)
-            }
-            _ => None,
+        let (_, buf) = self.slot.idle_mut()?;
+        // The caller may add bytes, so ask the decoder before reading.
+        if self.phase == Phase::NeedsInput {
+            self.phase = Phase::Decoding;
         }
+        Some(buf)
     }
 
     /// Decomposes the reader if no read is in flight.
@@ -194,13 +173,13 @@ impl<R, D> FramedRead<R, D> {
     /// Returns the reader unchanged while a read is in flight; use
     /// [`into_parts`](Self::into_parts) to wait for it.
     pub fn try_into_parts(self) -> Result<FramedReadParts<R, D>, Self> {
-        match self.state {
-            ReadState::Idle { io, buf } => Ok(FramedReadParts {
+        match self.slot.into_idle() {
+            Ok((io, buf)) => Ok(FramedReadParts {
                 io,
                 decoder: self.decoder,
                 read_buf: buf,
             }),
-            state => Err(Self { state, ..self }),
+            Err(slot) => Err(Self { slot, ..self }),
         }
     }
 
@@ -210,17 +189,7 @@ impl<R, D> FramedRead<R, D> {
     /// The second value is the settled read's result, or `Ok(())` when none
     /// was in flight.
     pub async fn into_parts(mut self) -> (FramedReadParts<R, D>, io::Result<()>) {
-        let result = match mem::replace(&mut self.state, ReadState::Poisoned) {
-            ReadState::Reading(read) => {
-                let (io, buf, result) = read.await;
-                self.state = ReadState::Idle { io, buf };
-                result.map(drop)
-            }
-            state => {
-                self.state = state;
-                Ok(())
-            }
-        };
+        let result = self.slot.settle().await.map_or(Ok(()), |result| result.map(drop));
         let parts = self.try_into_parts().ok().expect("reader settled before decomposing");
         (parts, result)
     }
@@ -229,18 +198,13 @@ impl<R, D> FramedRead<R, D> {
 impl<R: AsyncRead + 'static, D: Decoder> FramedRead<R, D> {
     fn poll_item(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<D::Item, D::Error>>> {
         loop {
-            if let ReadState::Reading(read) = &mut self.state {
-                let (io, buf, result) = ready!(read.as_mut().poll(cx));
-                self.state = ReadState::Idle { io, buf };
-                match result {
-                    Ok(0) => self.phase = Phase::Draining,
-                    Ok(_) => self.phase = Phase::Decoding,
-                    Err(error) => return self.fail(error.into()),
-                }
+            match ready!(self.slot.poll_settle(cx)) {
+                None => {}
+                Some(Ok(0)) => self.phase = Phase::Draining,
+                Some(Ok(_)) => self.phase = Phase::Decoding,
+                Some(Err(error)) => return self.fail(error.into()),
             }
-            let ReadState::Idle { buf, .. } = &mut self.state else {
-                unreachable!("framed reader left in a poisoned state");
-            };
+            let (_, buf) = self.slot.idle_mut().expect("framed reader settled");
 
             match self.phase {
                 // A decoder that produces an item stays in this phase,
@@ -269,14 +233,11 @@ impl<R: AsyncRead + 'static, D: Decoder> FramedRead<R, D> {
     }
 
     fn start_read(&mut self) {
-        let ReadState::Idle { mut io, buf } = mem::replace(&mut self.state, ReadState::Poisoned) else {
-            unreachable!("framed reader started a read while one was in flight");
-        };
         let limits = self.limits;
-        self.state = ReadState::Reading(Box::pin(async move {
+        self.slot.start(move |(mut io, buf)| async move {
             let (result, buf) = read_buf::fill(&mut io, buf, limits).await;
-            (io, buf, result)
-        }));
+            ((io, buf), result)
+        });
     }
 
     fn fail<T>(&mut self, error: D::Error) -> Poll<Option<Result<T, D::Error>>> {

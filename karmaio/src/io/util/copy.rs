@@ -105,7 +105,8 @@ where
 
         let (result, written) = writer.write_all(buf).await.into_parts();
         buf = written;
-        copied += result? as u64;
+        result?;
+        copied += buf.len() as u64;
     }
 
     writer.flush().await?;

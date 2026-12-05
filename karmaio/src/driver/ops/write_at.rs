@@ -55,7 +55,7 @@ unsafe impl<B: IoBuf> UringOperation for WriteAt<B> {
         let ptr = self.buf.as_init().as_ptr();
         let len = self.buf.as_init().len();
 
-        opcode::Write::new(types::Fd(self.io_handle.raw_fd()), ptr, len as _)
+        opcode::Write::new(types::Fd(self.io_handle.raw_fd()), ptr, crate::driver::ops::op_len(len))
             .offset(self.offset as _)
             .build()
     }
@@ -92,7 +92,7 @@ impl<B: IoBuf> KqueueOperation for WriteAt<B> {
             // Safety: the operation retains the owning file handle and buffer
             // until this blocking job completes.
             let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
-            let buf = unsafe { std::slice::from_raw_parts(ptr as *const u8, len) };
+            let buf = unsafe { std::slice::from_raw_parts(ptr as *const u8, crate::driver::ops::op_len(len) as usize) };
             rustix::io::pwrite(fd, buf, offset)
                 .map(|n| n as u32)
                 .map_err(std::io::Error::from)
@@ -118,7 +118,7 @@ unsafe impl<B: IoBuf> IocpOperation for WriteAt<B> {
         use windows_sys::Win32::Storage::FileSystem::WriteFile;
 
         let ptr = self.buf.as_init().as_ptr();
-        let len = self.buf.as_init().len() as u32;
+        let len = crate::driver::ops::op_len(self.buf.as_init().len());
         let handle = self.io_handle.raw_handle();
 
         let mut interest = Interest::new(handle as _);

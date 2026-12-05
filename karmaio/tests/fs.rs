@@ -215,7 +215,7 @@ fn positional_extensions_and_file_cursor() -> io::Result<()> {
 
         cursor.set_position(0);
         let (result, _) = cursor.write_all(b"HELLO".to_vec()).await.into_parts();
-        assert_eq!(result?, 5);
+        result?;
         cursor.into_inner().close().await?;
 
         assert_eq!(fs::read(&path).await?, b"HELLO world");

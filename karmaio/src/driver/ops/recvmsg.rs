@@ -136,7 +136,7 @@ impl<V: IoVectoredBufMut> RecvMsg<V> {
 
         // Safety: bytes_transferred verified that the aggregate initialized
         // prefix fits within the submitted capacity.
-        unsafe { self.bufs.set_len(written) };
+        unsafe { self.bufs.set_init(written) };
         BufResult(Ok((written, socket_addr)), self.bufs)
     }
 }

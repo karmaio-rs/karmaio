@@ -78,7 +78,7 @@ unsafe impl<T: AsRawFd + 'static, B: IoBuf + 'static> UringOperation for Write<T
 
         let ptr = self.buf.as_init().as_ptr();
         let len = self.buf.as_init().len();
-        opcode::Write::new(types::Fd(self.io_handle.raw_fd()), ptr, len as _).build()
+        opcode::Write::new(types::Fd(self.io_handle.raw_fd()), ptr, crate::driver::ops::op_len(len)).build()
     }
 
     fn complete(self, completion: Completion) -> Self::Output {
@@ -105,7 +105,12 @@ impl<T: AsFd + AsRawFd + 'static, B: IoBuf + 'static> KqueueOperation for Write<
             {
                 // Safety: the operation owns this buffer for the duration of the
                 // syscall, and the slice covers exactly its initialized bytes.
-                let buf = unsafe { std::slice::from_raw_parts(self.buf.as_init().as_ptr(), self.buf.as_init().len()) };
+                let buf = unsafe {
+                    std::slice::from_raw_parts(
+                        self.buf.as_init().as_ptr(),
+                        crate::driver::ops::op_len(self.buf.as_init().len()) as usize,
+                    )
+                };
                 rustix::io::write(&self.io_handle, buf)
                     .map(|n| n as u32)
                     .map_err(std::io::Error::from)
@@ -130,7 +135,7 @@ unsafe impl<T: AsRawHandle + 'static, B: IoBuf + 'static> IocpOperation for Writ
         use windows_sys::Win32::Storage::FileSystem::WriteFile;
 
         let ptr = self.buf.as_init().as_ptr() as *const u8;
-        let len = self.buf.as_init().len() as u32;
+        let len = crate::driver::ops::op_len(self.buf.as_init().len());
         let handle = self.io_handle.raw_handle();
 
         let mut interest = Interest::new(handle as _);

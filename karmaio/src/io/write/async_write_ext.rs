@@ -12,14 +12,14 @@ macro_rules! writer_trait_impl {
         $(
             /// Writes `value` encoded in big-endian byte order.
             async fn $be(&mut self, value: $t) -> std::io::Result<()> {
-                let (res, _) = self.write_all(Box::new(value.to_be_bytes())).await.into_parts();
-                res.map(drop)
+                // The driver boxes each operation's payload, so an inline
+                // array keeps a stable address while the write is in flight.
+                self.write_all(value.to_be_bytes()).await.0
             }
 
             /// Writes `value` encoded in little-endian byte order.
             async fn $le(&mut self, value: $t) -> std::io::Result<()> {
-                let (res, _) = self.write_all(Box::new(value.to_le_bytes())).await.into_parts();
-                res.map(drop)
+                self.write_all(value.to_le_bytes()).await.0
             }
         )*
     };
@@ -30,8 +30,17 @@ macro_rules! writer_trait_impl {
 /// Futures are `!Send` by design in this share-nothing runtime.
 #[allow(async_fn_in_trait)]
 pub trait AsyncWriteExt: AsyncWrite {
-    /// Writes all initialized bytes in the buffer.
-    async fn write_all<B: IoBuf + 'static>(&mut self, buf: B) -> BufResult<usize, B>;
+    /// Writes all initialized bytes in the buffer, calling
+    /// [`AsyncWrite::write`] until none remain.
+    ///
+    /// # Errors
+    ///
+    /// A successful zero-byte write with input remaining is reported as
+    /// [`io::ErrorKind::WriteZero`], and a writer that reports more bytes than
+    /// remain as [`io::ErrorKind::InvalidData`]. Ordinary `Interrupted` errors
+    /// are retried. On error, some prefix of the buffer may have been written;
+    /// the buffer is returned either way.
+    async fn write_all<B: IoBuf + 'static>(&mut self, buf: B) -> BufResult<(), B>;
 
     /// Writes all initialized bytes of every buffer.
     ///
@@ -102,33 +111,47 @@ pub trait AsyncWriteExt: AsyncWrite {
 }
 
 impl<T: AsyncWrite + ?Sized> AsyncWriteExt for T {
-    async fn write_all<B: IoBuf + 'static>(&mut self, mut buf: B) -> BufResult<usize, B> {
-        let bytes_to_write = buf.as_init().len();
-        let mut bytes_written = 0;
-
-        while bytes_written < bytes_to_write {
-            let buf_slice = Slice::new(buf, bytes_written, bytes_to_write);
-            let (result, buf_slice) = self.write(buf_slice).await.into_parts();
-            buf = buf_slice.into_inner();
-
-            match result {
-                Ok(0) => {
-                    return BufResult(
-                        Err(std::io::Error::new(
-                            std::io::ErrorKind::UnexpectedEof,
-                            "failed to fill whole buffer",
-                        )),
-                        buf,
-                    );
-                }
-                Ok(n) => bytes_written += n,
-                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => return BufResult(Err(e), buf),
-            }
-        }
-
-        BufResult(Ok(bytes_written), buf)
+    #[inline]
+    async fn write_all<B: IoBuf + 'static>(&mut self, buf: B) -> BufResult<(), B> {
+        write_all_tracked(self, buf, &mut 0).await
     }
+}
+
+/// Writes the initialized bytes of `buf` from offset `*written` onwards,
+/// advancing `*written` after every write.
+///
+/// The count lives outside the future, so a caller whose future is dropped
+/// or fails part-way knows exactly how much of `buf` reached the writer.
+/// Errors are those of [`AsyncWriteExt::write_all`].
+pub(crate) async fn write_all_tracked<W, B>(writer: &mut W, mut buf: B, written: &mut usize) -> BufResult<(), B>
+where
+    W: AsyncWrite + ?Sized,
+    B: IoBuf,
+{
+    let len = buf.as_init().len();
+
+    while *written < len {
+        let (result, view) = writer.write(Slice::new(buf, *written, len)).await.into_parts();
+        buf = view.into_inner();
+
+        match result {
+            Ok(0) => return BufResult(Err(io::ErrorKind::WriteZero.into()), buf),
+            Ok(bytes) if bytes > len - *written => {
+                return BufResult(
+                    Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "writer reported more bytes written than remain",
+                    )),
+                    buf,
+                );
+            }
+            Ok(bytes) => *written += bytes,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return BufResult(Err(error), buf),
+        }
+    }
+
+    BufResult(Ok(()), buf)
 }
 
 #[cfg(test)]
@@ -255,6 +278,15 @@ mod tests {
         let mut expected = vec![0x01, 0x02, 0x06, 0x05, 0x04, 0x03, 0xff];
         expected.extend_from_slice(&1.5f64.to_be_bytes());
         assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn write_all_reports_zero_writes_and_over_reports() {
+        let (result, _) = run_ready(ZeroWriter.write_all(*b"ab")).into_parts();
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::WriteZero);
+
+        let (result, _) = run_ready(OverReportingWriter.write_all(*b"ab")).into_parts();
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
     }
 
     #[test]

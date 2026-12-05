@@ -39,7 +39,7 @@ impl AsyncRead for Repeat {
             total += target.len();
         }
         // Safety: every component was filled in full above.
-        unsafe { bufs.set_len(total) };
+        unsafe { bufs.set_init(total) };
         BufResult(Ok(total), bufs)
     }
 }

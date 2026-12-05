@@ -31,7 +31,7 @@ pub trait AsyncRead {
         loop {
             if !iter.as_uninit().is_empty() {
                 let (result, iter) = self.read(iter).await.into_parts();
-                return BufResult(result, iter.into_inner());
+                return finish_scalar_fallback(result, iter.into_inner());
             }
             iter = match iter.next() {
                 Ok(iter) => iter,
@@ -82,7 +82,7 @@ pub trait AsyncReadAt {
         loop {
             if !iter.as_uninit().is_empty() {
                 let (result, iter) = self.read_at(iter, pos).await.into_parts();
-                return BufResult(result, iter.into_inner());
+                return finish_scalar_fallback(result, iter.into_inner());
             }
             iter = match iter.next() {
                 Ok(iter) => iter,
@@ -90,6 +90,20 @@ pub trait AsyncReadAt {
             };
         }
     }
+}
+
+/// Completes a scalar read made into the first non-empty region of `bufs`.
+///
+/// Every region before that one is empty, so the bytes read are exactly the
+/// first `n` bytes across the regions; marking them with `set_init` also
+/// gives the later regions the usual empty length.
+fn finish_scalar_fallback<V: IoVectoredBufMut>(result: std::io::Result<usize>, mut bufs: V) -> BufResult<usize, V> {
+    if let Ok(read) = result {
+        // Safety: the scalar read initialized `read` bytes at the start of the
+        // first non-empty region, and every earlier region has length zero.
+        unsafe { bufs.set_init(read) };
+    }
+    BufResult(result, bufs)
 }
 
 impl<T: ?Sized + AsyncRead> AsyncRead for &mut T {
@@ -179,7 +193,7 @@ impl AsyncRead for &[u8] {
             }
         }
         // Safety: the loop initialized exactly the aggregate prefix `total`.
-        unsafe { bufs.set_len(total) };
+        unsafe { bufs.set_init(total) };
         BufResult(Ok(total), bufs)
     }
 }

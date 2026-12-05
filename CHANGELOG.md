@@ -17,15 +17,57 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 - `runtime::TaskTracker` (with `sync`) for graceful shutdown.
 - `join!`, `try_join!` and `select!` (with `macros`).
 - `WithCancellation::fail_fast`: complete with `OperationCanceled` as soon as the token is cancelled.
+- `BufReader` and `BufWriter`: `into_parts`, `try_into_parts` and `is_reading`/`is_writing`, plus `Debug` impls.
+- `buf::VectoredSliceMut`, returned by `IoVectoredBufMut::slice_mut`, to continue a vectored read part-way.
 
 ### Changed
 
 - `SinkExt::send_all` feeds every item and flushes once, instead of sending each item.
 - `JoinError` carries the task `Id`, and `JoinHandle` polls count against the coop budget.
+- `BufReader` and `BufWriter` keep their refill or write-out inside the adapter: dropping a `read`, `fill_buf`, `write`, `flush` or `shutdown` future part-way leaves the work for the next call instead of losing it.
+- `BufWriter` buffers vectored writes instead of flushing before each one.
+- `Lines` and `Delimited` keep a partial line across dropped `next()` calls and errors.
+- Integer read and write helpers (`read_u32`, `write_u16_le`, ...) no longer allocate.
+- **Breaking:** See [Migrating from 0.1](#migrating-from-01) for the API changes below.
+  - `BufReader<R>` and `BufWriter<W>` require `R: AsyncRead + 'static` and `W: AsyncWrite + 'static` to be used.
+  - `BufReader::into_inner` and `BufWriter::into_inner` are replaced by `into_parts`, which also returns the unread or unwritten bytes.
+  - `get_ref` and `get_mut` on `BufReader` and `BufWriter` return `Option`, `None` while an operation is in flight.
+  - `AsyncBufReadExt::read_until` and `read_line` borrow the caller's buffer and return `io::Result<usize>`.
+  - `AsyncWriteExt::write_all` returns `BufResult<(), B>`.
+  - `IoVectoredBufMut` no longer has a `SetLen` supertrait: implementors provide `set_region_init` and `set_init`. `slice_mut` returns `VectoredSliceMut`.
+  - `VectoredSlice` (from `IoVectoredBuf::slice`) is write-only.
+  - `BufWriter::with_capacity` and `BufReader::with_capacity` panic on a zero capacity.
+
+### Fixed
+
+- `BufReader::fill_buf` returned stale bytes from earlier reads after a short read.
+- `BufWriter` wrote data twice when a flush was retried after a partial write.
+- `FramedWrite` dropped the unwritten bytes of a failed write, and a later `flush()` reported success.
+- Vectored reads through `IoVectoredBuf::slice` or `owned_iter` could mark unwritten bytes as initialized, exposing uninitialized memory to safe code.
+- `write_all` reported a zero-byte write as `UnexpectedEof`; it now reports `WriteZero`, and a writer that reports more bytes than it was given as `InvalidData`.
+- Read, write, positional and socket operations truncated buffer lengths over 4 GiB modulo 2^32; they now clamp to a short operation.
+- `AsyncWrite for Box<T>` no longer requires `T: Unpin`.
+- `IoBufMut for BytesMut` derived its pointer through `Deref`, which only covers the initialized bytes, then wrote into the spare capacity (undefined behaviour under Stacked Borrows).
 
 ### Removed
 
 - **Breaking:** The `Framer`-based framed adapters (`Framed`, `FramedRead`, `FramedWrite`, `Framer`, `Decoder`, `Encoder`, and the provided framers and codecs). They are replaced by the `io::framed` module.
+- **Breaking:** `BufReader`'s `AsyncWrite` passthrough and `BufWriter`'s `AsyncRead`/`AsyncBufRead` passthroughs. Split a duplex stream with `into_split()` and buffer each half.
+
+### Migrating from 0.1
+
+| 0.1 | 0.2 |
+| --- | --- |
+| `BufReader::new(&mut stream)` | `BufReader::new(stream)` or `BufReader::new(read_half)`; the inner reader must be `'static` |
+| `let r = reader.into_inner();` | `let (r, unread) = reader.into_parts().await;` |
+| `let w = writer.into_inner();` | `writer.flush().await?; let (w, _) = writer.into_parts().await;` |
+| `reader.get_ref()` | `reader.get_ref().expect("no refill in flight")`, after the last call has completed |
+| `BufWriter::new(stream)` used for reads too | `let (r, w) = stream.into_split(); (BufReader::new(r), BufWriter::new(w))` |
+| `let (res, line) = r.read_line(String::new()).await.into_parts();` | `let mut line = String::new(); let n = r.read_line(&mut line).await?;` |
+| `let (res, buf) = r.read_until(b';', Vec::new()).await.into_parts();` | `let mut buf = Vec::new(); let n = r.read_until(b';', &mut buf).await?;` |
+| `let n = w.write_all(buf).await.0?;` | `w.write_all(buf).await.0?;` (the count is always the buffer's length); match `WriteZero` instead of `UnexpectedEof` |
+| `bufs.slice(n)` as a read target | `bufs.slice_mut(n)` |
+| `impl IoVectoredBufMut` with `SetLen::set_len` | implement `set_region_init(index, len)` and `set_init(len)` |
 
 ## [0.1.1] - 2026-11-30
 

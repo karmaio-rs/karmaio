@@ -3,7 +3,7 @@ use std::mem;
 
 use rustls::Connection;
 
-use crate::buf::{BufResult, IoBuf, IoBufExt, IoBufMut, IoVectoredBuf, IoVectoredBufMut, SetLen};
+use crate::buf::{BufResult, IoBuf, IoBufExt, IoBufMut, IoVectoredBuf, IoVectoredBufMut};
 use crate::io::{AsyncRead, AsyncWrite};
 use crate::runtime::is_operation_canceled;
 
@@ -526,7 +526,7 @@ impl<S: AsyncRead + AsyncWrite> Engine<S> {
         };
         if let Ok(read) = result {
             // Safety: the loop initialized exactly the aggregate prefix `read`.
-            unsafe { SetLen::set_len(&mut buffers, read) };
+            unsafe { buffers.set_init(read) };
         }
         BufResult(result, buffers)
     }

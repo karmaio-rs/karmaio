@@ -66,22 +66,28 @@ async fn chain_reads_both_readers_in_order() {
 #[karmaio::test]
 async fn read_until_and_read_line_stop_at_the_delimiter() {
     let mut reader = BufReader::with_capacity(2, b"key=value;rest".as_slice());
-    let (result, segment) = reader.read_until(b';', Vec::new()).await.into_parts();
-    assert_eq!(result.unwrap(), 10);
+    let mut segment = Vec::new();
+    assert_eq!(reader.read_until(b';', &mut segment).await.unwrap(), 10);
     assert_eq!(segment, b"key=value;");
-    let (result, rest) = reader.read_until(b';', Vec::new()).await.into_parts();
-    assert_eq!(result.unwrap(), 4);
+    let mut rest = Vec::new();
+    assert_eq!(reader.read_until(b';', &mut rest).await.unwrap(), 4);
     assert_eq!(rest, b"rest");
 
     let mut reader = BufReader::new(b"first\nbad \xff\n".as_slice());
-    let (result, line) = reader.read_line(String::from("> ")).await.into_parts();
-    assert_eq!(result.unwrap(), 6);
+    let mut line = String::from("> ");
+    assert_eq!(reader.read_line(&mut line).await.unwrap(), 6);
     assert_eq!(line, "> first\n");
-    let (result, line) = reader.read_line(String::from("kept")).await.into_parts();
-    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    let mut line = String::from("kept");
+    assert_eq!(
+        reader.read_line(&mut line).await.unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
     assert_eq!(line, "kept");
-    let (result, _) = reader.read_line(String::new()).await.into_parts();
-    assert_eq!(result.unwrap(), 0, "the invalid line was consumed");
+    assert_eq!(
+        reader.read_line(&mut line).await.unwrap(),
+        0,
+        "the invalid line was consumed"
+    );
 }
 
 #[karmaio::test]
@@ -100,7 +106,7 @@ async fn empty_reads_eof_and_accepts_every_write() {
     assert_eq!(result.unwrap(), 0);
 
     let (result, _) = sink.write_all(vec![1u8; 100]).await.into_parts();
-    assert_eq!(result.unwrap(), 100);
+    result.unwrap();
 }
 
 #[karmaio::test]
@@ -178,12 +184,12 @@ async fn copy_bidirectional_proxies_tcp_with_half_close() {
 async fn stdout_and_stderr_accept_writes_and_flush() {
     let mut out = stdout();
     let (result, _) = out.write_all(b"karmaio stdout\n".to_vec()).await.into_parts();
-    assert_eq!(result.unwrap(), 15);
+    result.unwrap();
     out.flush().await.unwrap();
 
     let mut err = stderr();
     let (result, _) = err.write_all(b"karmaio stderr\n".to_vec()).await.into_parts();
-    assert_eq!(result.unwrap(), 15);
+    result.unwrap();
     err.shutdown().await.unwrap();
 }
 

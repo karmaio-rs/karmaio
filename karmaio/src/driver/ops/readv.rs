@@ -62,7 +62,7 @@ impl<V: IoVectoredBufMut> Readv<V> {
             Ok(n) => {
                 // Safety: bytes_transferred verified that the kernel-reported
                 // initialized prefix fits within the aggregate capacity.
-                unsafe { self.bufs.set_len(n) };
+                unsafe { self.bufs.set_init(n) };
                 BufResult(Ok(n), self.bufs)
             }
             Err(error) => BufResult(Err(error), self.bufs),

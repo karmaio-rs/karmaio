@@ -70,9 +70,15 @@ impl<T: IoBuf> Slice<T> {
         self.end.unwrap_or_else(|| self.buf.buf_len()).min(self.buf.buf_len())
     }
 
-    /// Changes the starting of the view.
+    /// Changes where the view starts.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `start` is past the underlying initialized bytes or past the
+    /// view's configured end.
     pub fn set_start(&mut self, start: usize) {
         assert!(start <= self.buf.buf_len(), "slice starts beyond initialized bytes");
+        assert!(self.end.is_none_or(|end| start <= end), "slice end precedes its start");
         self.start = start;
     }
 
@@ -212,7 +218,12 @@ impl<T: SetLen> SetLen for Slice<T> {
     }
 }
 
-/// An owned cursor into a vectored buffer collection.
+/// An owned view that skips the first `start` initialized bytes of a vectored
+/// buffer collection.
+///
+/// Created by [`IoVectoredBuf::slice`]. The view is for output only: it
+/// exposes initialized bytes, never writable regions. Use
+/// [`IoVectoredBufMut::slice_mut`] to continue filling a collection.
 pub struct VectoredSlice<T> {
     buf: T,
     start: usize,
@@ -221,16 +232,6 @@ pub struct VectoredSlice<T> {
 }
 
 impl<T> VectoredSlice<T> {
-    /// Constructs a capacity-based view from already computed offsets.
-    pub(crate) fn from_capacity_mut(buf: T, start: usize, index: usize, offset: usize) -> Self {
-        Self {
-            buf,
-            start,
-            index,
-            offset,
-        }
-    }
-
     pub(crate) fn from_initialized(buf: T, start: usize) -> Self
     where
         T: IoVectoredBuf,
@@ -296,7 +297,94 @@ impl<T: IoVectoredBuf> IoVectoredBuf for VectoredSlice<T> {
     }
 }
 
-impl<T: IoVectoredBufMut> IoVectoredBufMut for VectoredSlice<T> {
+/// An owned view whose writable regions begin `start` bytes into a mutable
+/// vectored buffer collection.
+///
+/// Created by [`IoVectoredBufMut::slice_mut`]. Region 0 of the view is the
+/// remainder of the component containing `start`; later regions are the
+/// following components. Regions before the view are never modified.
+pub struct VectoredSliceMut<T> {
+    buf: T,
+    start: usize,
+    index: usize,
+    offset: usize,
+}
+
+impl<T: IoVectoredBufMut> VectoredSliceMut<T> {
+    pub(crate) fn new(mut buf: T, start: usize) -> Self {
+        // The view's `set_init` forwards `start + len` to the whole collection,
+        // which marks every region before `start` initialized. That is only
+        // sound when those bytes already are, so check the initialized prefix.
+        let capacities = buf.iter_uninit_slice().map(|region| region.len()).collect::<Vec<_>>();
+        let mut prefix = 0usize;
+        for (initialized, capacity) in buf.iter_slice().map(<[u8]>::len).zip(capacities.iter().copied()) {
+            prefix += initialized.min(capacity);
+            if initialized < capacity {
+                break;
+            }
+        }
+        assert!(start <= prefix, "vectored slice starts beyond the initialized prefix");
+
+        let mut remaining = start;
+        let mut index = 0;
+        for capacity in capacities {
+            if remaining < capacity {
+                break;
+            }
+            remaining -= capacity;
+            index += 1;
+        }
+        Self {
+            buf,
+            start,
+            index,
+            offset: remaining,
+        }
+    }
+}
+
+impl<T> VectoredSliceMut<T> {
+    /// Returns the skipped byte count in the underlying collection.
+    #[inline]
+    pub fn start(&self) -> usize {
+        self.start
+    }
+
+    /// Returns the underlying buffer collection.
+    #[inline]
+    pub fn into_inner(self) -> T {
+        self.buf
+    }
+}
+
+impl<T> IntoInner for VectoredSliceMut<T> {
+    type Inner = T;
+
+    #[inline]
+    fn into_inner(self) -> Self::Inner {
+        self.buf
+    }
+}
+
+impl<T: IoVectoredBuf> IoVectoredBuf for VectoredSliceMut<T> {
+    fn iter_slice(&self) -> impl Iterator<Item = &[u8]> {
+        let index = self.index;
+        let offset = self.offset;
+        self.buf
+            .iter_slice()
+            .enumerate()
+            .skip(index)
+            .map(move |(current, buf)| {
+                if current == index {
+                    &buf[offset.min(buf.len())..]
+                } else {
+                    buf
+                }
+            })
+    }
+}
+
+impl<T: IoVectoredBufMut> IoVectoredBufMut for VectoredSliceMut<T> {
     fn iter_uninit_slice(&mut self) -> impl Iterator<Item = &mut [MaybeUninit<u8>]> {
         let index = self.index;
         let offset = self.offset;
@@ -313,14 +401,25 @@ impl<T: IoVectoredBufMut> IoVectoredBufMut for VectoredSlice<T> {
                 }
             })
     }
-}
 
-impl<T: IoVectoredBufMut> SetLen for VectoredSlice<T> {
-    unsafe fn set_len(&mut self, len: usize) {
+    unsafe fn set_region_init(&mut self, index: usize, len: usize) {
+        let inner = self.index.checked_add(index).expect("vectored region index overflow");
+        let len = if index == 0 {
+            self.offset.checked_add(len).expect("vectored buffer length overflow")
+        } else {
+            len
+        };
+        // Safety: the caller initialized `len` bytes of this view's region.
+        // For region 0 the bytes before `offset` were initialized when the view
+        // was created, so the inner region's prefix up to `offset + len` is.
+        unsafe { self.buf.set_region_init(inner, len) }
+    }
+
+    unsafe fn set_init(&mut self, len: usize) {
         let total = self.start.checked_add(len).expect("vectored buffer length overflow");
-        // Safety: the caller initialized `len` bytes after the view's starting
-        // position, so the underlying initialized prefix ends at start + len.
-        unsafe { self.buf.set_len(total) }
+        // Safety: construction checked that the first `start` bytes are
+        // initialized, and the caller initialized the next `len`.
+        unsafe { self.buf.set_init(total) }
     }
 }
 
@@ -372,5 +471,29 @@ mod tests {
 
         assert_eq!(slices, [b"ef".as_slice()]);
         assert_eq!(view.into_inner(), [b"abc".to_vec(), b"def".to_vec()]);
+    }
+
+    #[test]
+    fn mutable_vectored_slice_continues_a_fill_without_touching_earlier_regions() {
+        let bufs = [b"ab".to_vec(), Vec::with_capacity(4)];
+        let mut bufs = bufs;
+        bufs[0].shrink_to_fit();
+        let mut view = IoVectoredBufMut::slice_mut(bufs, 2);
+        let region = view.iter_uninit_slice().next().expect("one region is visible");
+        region[..3].fill(MaybeUninit::new(b'x'));
+
+        // Safety: three bytes of the view's first region were initialized above.
+        unsafe { view.set_init(3) };
+
+        let bufs = view.into_inner();
+        assert_eq!(bufs[0], b"ab");
+        assert_eq!(bufs[1], b"xxx");
+    }
+
+    #[test]
+    #[should_panic(expected = "initialized prefix")]
+    fn mutable_vectored_slice_rejects_a_start_past_initialized_bytes() {
+        let bufs = [Vec::<u8>::with_capacity(8), Vec::with_capacity(8)];
+        let _ = IoVectoredBufMut::slice_mut(bufs, 2);
     }
 }

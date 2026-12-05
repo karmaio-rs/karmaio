@@ -54,7 +54,7 @@ unsafe impl<B: IoBufMut> UringOperation for ReadAt<B> {
         // Get raw buffer info
         let ptr = self.buf.as_uninit().as_mut_ptr().cast::<u8>();
         let len = self.buf.as_uninit().len();
-        opcode::Read::new(types::Fd(self.io_handle.raw_fd()), ptr, len as _)
+        opcode::Read::new(types::Fd(self.io_handle.raw_fd()), ptr, crate::driver::ops::op_len(len))
             .offset(self.offset as _)
             .build()
     }
@@ -86,7 +86,8 @@ impl<B: IoBufMut> KqueueOperation for ReadAt<B> {
             // Safety: the operation retains the owning file handle and buffer
             // until this blocking job completes.
             let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
-            let buf = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, len) };
+            let buf =
+                unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, crate::driver::ops::op_len(len) as usize) };
             rustix::io::pread(fd, buf, offset)
                 .map(|n| n as u32)
                 .map_err(std::io::Error::from)
@@ -107,7 +108,7 @@ unsafe impl<B: IoBufMut> IocpOperation for ReadAt<B> {
         use windows_sys::Win32::Storage::FileSystem::ReadFile;
 
         let ptr = self.buf.as_uninit().as_mut_ptr().cast::<u8>();
-        let len = self.buf.as_uninit().len() as u32;
+        let len = crate::driver::ops::op_len(self.buf.as_uninit().len());
         let handle = self.io_handle.raw_handle();
 
         let mut interest = Interest::new(handle as _);

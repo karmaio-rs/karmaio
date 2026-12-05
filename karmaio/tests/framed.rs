@@ -13,6 +13,9 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+#[path = "common/scripted.rs"]
+mod scripted;
+
 use bytes::{BufMut, Bytes, BytesMut};
 use karmaio::{
     buf::{BufResult, IoBuf, IoBufExt, IoBufMut},
@@ -316,6 +319,23 @@ async fn writer_writes_at_the_backpressure_boundary() {
     );
     writer.close().await.unwrap();
     assert_eq!(recording.out.borrow().len(), 4 * 12);
+}
+
+#[karmaio::test]
+async fn writer_retries_the_unwritten_bytes_of_a_failed_write() {
+    use scripted::{ScriptedWriter, WriteStep};
+
+    let inner = ScriptedWriter::new([WriteStep::Accept(3), WriteStep::Error(io::ErrorKind::Other)]);
+    let output = inner.output();
+    let mut writer = FramedWrite::new(inner, HalfThenFail);
+
+    writer.feed("abcdef").await.unwrap();
+    assert_eq!(writer.flush().await.unwrap_err().kind(), io::ErrorKind::Other);
+    assert_eq!(&output.borrow()[..], b"abc");
+
+    writer.feed("next").await.unwrap();
+    writer.flush().await.unwrap();
+    assert_eq!(&output.borrow()[..], b"abcdefnext");
 }
 
 /// Appends half an item, then fails.

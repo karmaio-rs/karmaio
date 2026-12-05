@@ -192,7 +192,7 @@ async fn connected_udp_recv_managed_reports_truncation() {
 
 #[karmaio::test(buffer_pool_size = 1, buffer_pool_buffer_len = 8)]
 async fn managed_reader_handles_reach_the_socket_through_generic_readers() {
-    use karmaio::io::{AsyncRead, BufReader, BufWriter};
+    use karmaio::io::{AsyncRead, BufReader};
 
     let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
     let addr = listener.local_addr().unwrap();
@@ -215,11 +215,11 @@ async fn managed_reader_handles_reach_the_socket_through_generic_readers() {
             }
         }
     }
-    let mut writer = BufWriter::new(stream);
-    assert_eq!(read_all(&mut &mut writer).await, b"handle");
+    let mut stream = stream;
+    assert_eq!(read_all(&mut &mut stream).await, b"handle");
 
     // Buffering wrappers do not expose the socket underneath them.
-    let mut buffered = BufReader::new(writer.into_inner());
+    let mut buffered = BufReader::new(stream);
     assert!(buffered.managed_reader().is_none());
 
     drop(buffered);

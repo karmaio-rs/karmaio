@@ -80,7 +80,7 @@ unsafe impl<T: AsRawFd + 'static, B: IoBufMut + 'static> UringOperation for Read
 
         let ptr = self.buf.as_uninit().as_mut_ptr().cast::<u8>();
         let len = self.buf.as_uninit().len();
-        opcode::Read::new(types::Fd(self.io_handle.raw_fd()), ptr, len as _).build()
+        opcode::Read::new(types::Fd(self.io_handle.raw_fd()), ptr, crate::driver::ops::op_len(len)).build()
     }
 
     fn complete(self, completion: Completion) -> Self::Output {
@@ -107,7 +107,7 @@ impl<T: AsFd + AsRawFd + 'static, B: IoBufMut + 'static> KqueueOperation for Rea
                 let buf = unsafe {
                     std::slice::from_raw_parts_mut(
                         self.buf.as_uninit().as_mut_ptr().cast::<u8>(),
-                        self.buf.as_uninit().len(),
+                        crate::driver::ops::op_len(self.buf.as_uninit().len()) as usize,
                     )
                 };
                 rustix::io::read(&self.io_handle, buf)
@@ -131,7 +131,7 @@ unsafe impl<T: AsRawHandle + 'static, B: IoBufMut + 'static> IocpOperation for R
         use windows_sys::Win32::Storage::FileSystem::ReadFile;
 
         let ptr = self.buf.as_uninit().as_mut_ptr().cast::<u8>() as *mut u8;
-        let len = self.buf.as_uninit().len() as u32;
+        let len = crate::driver::ops::op_len(self.buf.as_uninit().len());
         let handle = self.io_handle.raw_handle();
 
         let mut interest = Interest::new(handle as _);

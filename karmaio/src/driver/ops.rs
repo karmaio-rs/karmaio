@@ -27,6 +27,16 @@ pub(crate) use crate::driver::op_table::{OpKey, OpTable};
 #[cfg(not(target_os = "windows"))]
 pub(crate) use crate::driver::op_table::CompletionKey;
 
+/// Clamps a buffer length to the 32-bit lengths the kernels' I/O interfaces
+/// take or report.
+///
+/// A longer buffer then becomes a short read or write, which callers already
+/// handle, instead of a length truncated modulo 2^32.
+#[inline]
+pub(crate) fn op_len(len: usize) -> u32 {
+    u32::try_from(len).unwrap_or(u32::MAX)
+}
+
 // Always available: every `SharedIoHandle<T>` path closes through the driver.
 pub(crate) mod close;
 

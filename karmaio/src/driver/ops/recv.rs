@@ -64,7 +64,7 @@ unsafe impl<B: IoBufMut> UringOperation for Recv<B> {
         let ptr = self.buf.as_uninit().as_mut_ptr().cast::<u8>();
         let len = self.buf.as_uninit().len();
 
-        opcode::Recv::new(types::Fd(self.io_handle.raw_fd()), ptr, len as _).build()
+        opcode::Recv::new(types::Fd(self.io_handle.raw_fd()), ptr, crate::driver::ops::op_len(len)).build()
     }
 
     fn complete(self, completion_entry: super::Completion) -> Self::Output {
@@ -91,7 +91,7 @@ impl<B: IoBufMut> KqueueOperation for Recv<B> {
                 let buf = unsafe {
                     std::slice::from_raw_parts_mut(
                         self.buf.as_uninit().as_mut_ptr().cast::<u8>(),
-                        self.buf.as_uninit().len(),
+                        crate::driver::ops::op_len(self.buf.as_uninit().len()) as usize,
                     )
                 };
                 rustix::net::recv(&self.io_handle, buf, rustix::net::RecvFlags::empty())
@@ -119,7 +119,7 @@ unsafe impl<B: IoBufMut> IocpOperation for Recv<B> {
         let mut interest = Interest::new(socket as _);
         let mut flags = 0u32;
         let mut bytes_recv = 0u32;
-        self.wsa_buf.len = self.buf.as_uninit().len() as u32;
+        self.wsa_buf.len = crate::driver::ops::op_len(self.buf.as_uninit().len());
         self.wsa_buf.buf = self.buf.as_uninit().as_mut_ptr().cast::<u8>();
 
         windows_syscall_submit_overlapped!(interest, socket, {

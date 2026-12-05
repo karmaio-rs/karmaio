@@ -72,7 +72,10 @@ fn poll<F: Future, S: Schedule>(ptr: NonNull<Header>) {
             // Poll the future
             let waker = waker_ref::<S>(&ptr);
             let cx = Context::from_waker(&waker);
-            let res = poll_future(internal_task, cx);
+            let res = {
+                let _id = crate::task::enter_id(internal_task.header.id);
+                poll_future(internal_task, cx)
+            };
 
             if res == Poll::Ready(()) {
                 // The future completed. Finalize, then release the poller ref.
@@ -242,7 +245,7 @@ fn poll_future<F: Future, S: Schedule>(internal_task: &InternalTask<F, S>, cx: C
         Ok(Poll::Ready(output)) => Ok(output),
         Err(payload) => {
             internal_task.scheduler.unhandled_panic();
-            Err(JoinError::panic(payload))
+            Err(JoinError::panic(internal_task.header.id, payload))
         }
     };
 
@@ -263,7 +266,7 @@ fn cancel_task<F: Future, S: Schedule>(internal_task_ptr: NonNull<InternalTask<F
 
     let _ = panic::catch_unwind(panic::AssertUnwindSafe(|| {
         internal_task.drop_future_or_output();
-        internal_task.store_output(Err(JoinError::cancelled()));
+        internal_task.store_output(Err(JoinError::cancelled(internal_task.header.id)));
     }));
 
     complete(internal_task_ptr);

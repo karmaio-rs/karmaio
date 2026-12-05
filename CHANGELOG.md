@@ -13,10 +13,15 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 - `io::framed::LengthDelimitedCodec`, `LinesCodec` and `BytesCodec`.
 - `io::framed::FramedRead`, `FramedWrite` and `Framed` (with `bytes`): framed adapters on completion I/O.
 - `Sink::feed` queues an item without flushing, so callers can queue many items and flush once.
+- `runtime::JoinSet`, `AbortHandle`, `AbortOnDropHandle`, `Id`, `task_id`, `try_task_id` and `yield_now`.
+- `runtime::TaskTracker` (with `sync`) for graceful shutdown.
+- `join!`, `try_join!` and `select!` (with `macros`).
+- `WithCancellation::fail_fast`: complete with `OperationCanceled` as soon as the token is cancelled.
 
 ### Changed
 
 - `SinkExt::send_all` feeds every item and flushes once, instead of sending each item.
+- `JoinError` carries the task `Id`, and `JoinHandle` polls count against the coop budget.
 
 ### Removed
 

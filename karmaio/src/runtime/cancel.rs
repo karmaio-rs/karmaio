@@ -212,6 +212,8 @@ pub trait FutureExt: Future {
     ///
     /// Fail-slow: when the token is cancelled the inner future is still polled
     /// to completion so buffers can be recovered. Nested combinators all apply.
+    /// Call [`fail_fast`](WithCancellation::fail_fast) on the result to stop
+    /// waiting as soon as the token is cancelled instead.
     ///
     /// Bind the token before the operation's first poll. Wrapping an operation
     /// after it has already been submitted does not attach it retroactively.
@@ -241,6 +243,51 @@ pub struct WithCancellation<F> {
 impl<F> WithCancellation<F> {
     pub(crate) fn new(future: F, token: CancellationToken) -> Self {
         Self { future, token }
+    }
+
+    /// Converts to a fail-fast future that completes with
+    /// `Err(OperationCanceled)` as soon as the token is cancelled, without
+    /// polling the inner future again.
+    ///
+    /// Operations the inner future still has in flight are cancelled as
+    /// usual, but nothing waits for them: when the fail-fast future is
+    /// dropped, they are dropped with their buffers, and the result of one
+    /// that completed anyway is lost. Stay fail-slow when buffers or results
+    /// must be recovered.
+    pub fn fail_fast(self) -> WithCancellationFailFast<F> {
+        WithCancellationFailFast {
+            cancelled: self.token.cancelled(),
+            future: self,
+        }
+    }
+}
+
+/// Future returned by [`WithCancellation::fail_fast`].
+#[must_use = "futures do nothing unless polled or awaited"]
+pub struct WithCancellationFailFast<F> {
+    cancelled: WaitFuture,
+    future: WithCancellation<F>,
+}
+
+impl<F> WithCancellationFailFast<F> {
+    /// Converts back to the fail-slow future. See [`WithCancellation`].
+    pub fn fail_slow(self) -> WithCancellation<F> {
+        self.future
+    }
+}
+
+impl<F: Future> Future for WithCancellationFailFast<F> {
+    type Output = Result<F::Output, OperationCanceled>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // Safety: only `future` is structurally pinned. `cancelled` is `Unpin`
+        // and is never handed out pinned, so it may be accessed by `&mut`.
+        let this = unsafe { self.get_unchecked_mut() };
+        if Pin::new(&mut this.cancelled).poll(cx).is_ready() {
+            return Poll::Ready(Err(OperationCanceled));
+        }
+        // Safety: `future` is never moved out of the pinned struct.
+        unsafe { Pin::new_unchecked(&mut this.future) }.poll(cx).map(Ok)
     }
 }
 
@@ -379,6 +426,23 @@ mod tests {
 
         first.block_on(async {
             assert!(!source.is_cancel_requested());
+        });
+    }
+
+    #[test]
+    fn fail_fast_stops_waiting_once_cancelled() {
+        crate::Runtime::new().unwrap().block_on(async {
+            let source = CancellationSource::new();
+            let ready = async { 1 }.with_cancellation(source.token()).fail_fast();
+            assert_eq!(ready.await, Ok(1));
+
+            let pending = std::future::pending::<()>()
+                .with_cancellation(source.token())
+                .fail_fast();
+            crate::runtime::spawn_local(async move {
+                source.cancel();
+            });
+            assert_eq!(pending.await, Err(OperationCanceled));
         });
     }
 

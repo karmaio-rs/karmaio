@@ -3,16 +3,17 @@ use std::{
     fmt,
     marker::PhantomData,
     pin::Pin,
-    task::{Context, Poll},
+    task::{Context, Poll, ready},
 };
 
-use crate::task::raw::RawTask;
+use crate::task::{AbortHandle, Id, raw::RawTask};
 
 /// Result returned by a task join handle.
 pub type Result<T> = std::result::Result<T, JoinError>;
 
 /// Error returned when a task does not complete successfully.
 pub struct JoinError {
+    id: Id,
     kind: JoinErrorKind,
 }
 
@@ -22,16 +23,23 @@ enum JoinErrorKind {
 }
 
 impl JoinError {
-    pub(crate) fn cancelled() -> Self {
+    pub(crate) fn cancelled(id: Id) -> Self {
         Self {
+            id,
             kind: JoinErrorKind::Cancelled,
         }
     }
 
-    pub(crate) fn panic(payload: Box<dyn Any + Send + 'static>) -> Self {
+    pub(crate) fn panic(id: Id, payload: Box<dyn Any + Send + 'static>) -> Self {
         Self {
+            id,
             kind: JoinErrorKind::Panic(payload),
         }
+    }
+
+    /// Returns the [`Id`] of the task that failed.
+    pub fn id(&self) -> Id {
+        self.id
     }
 
     /// Returns `true` if the task was cancelled before completing.
@@ -64,15 +72,18 @@ impl fmt::Debug for JoinError {
             JoinErrorKind::Panic(_) => "Panic",
         };
 
-        f.debug_struct("JoinError").field("kind", &kind).finish()
+        f.debug_struct("JoinError")
+            .field("id", &self.id)
+            .field("kind", &kind)
+            .finish()
     }
 }
 
 impl fmt::Display for JoinError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.kind {
-            JoinErrorKind::Cancelled => f.write_str("task was cancelled"),
-            JoinErrorKind::Panic(_) => f.write_str("task panicked"),
+            JoinErrorKind::Cancelled => write!(f, "task {} was cancelled", self.id),
+            JoinErrorKind::Panic(_) => write!(f, "task {} panicked", self.id),
         }
     }
 }
@@ -110,6 +121,8 @@ impl<T> JoinHandle<T> {
     pub(super) fn new(raw: RawTask) -> JoinHandle<T> {
         JoinHandle { raw, _p: PhantomData }
     }
+
+    /// Returns `true` once the task has completed, been cancelled or panicked.
     pub fn is_finished(&self) -> bool {
         let state = self.raw.header().state.get_snapshot();
         state.is_complete()
@@ -123,6 +136,22 @@ impl<T> JoinHandle<T> {
     pub fn abort(&self) {
         self.raw.cancel();
     }
+
+    /// Returns a cloneable handle that can abort the task but not await it.
+    pub fn abort_handle(&self) -> AbortHandle {
+        AbortHandle::new(self.raw)
+    }
+
+    /// Returns the [`Id`] of the task.
+    pub fn id(&self) -> Id {
+        self.raw.header().id
+    }
+}
+
+impl<T> fmt::Debug for JoinHandle<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JoinHandle").field("id", &self.id()).finish()
+    }
 }
 
 impl<T> Unpin for JoinHandle<T> {}
@@ -131,6 +160,9 @@ impl<T> Future for JoinHandle<T> {
     type Output = Result<T>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // Joining spends budget so a loop over many finished tasks still
+        // yields to its siblings.
+        let coop = ready!(crate::runtime::coop::poll_proceed(cx));
         let mut ret = Poll::Pending;
 
         // Try to read the task output. If the task is not yet complete, the
@@ -145,8 +177,11 @@ impl<T> Future for JoinHandle<T> {
         //
         // The type of `T` must match the task's output type.
 
-        self.raw.try_read_output(&mut ret as *mut _ as *mut (), cx.waker());
+        self.raw.try_read_output(&raw mut ret as *mut (), cx.waker());
 
+        if ret.is_ready() {
+            coop.made_progress();
+        }
         ret
     }
 }

@@ -192,9 +192,8 @@ impl<T> Receiver<T> {
     ///
     /// # Cancel safety
     ///
-    /// This method is cancel safe. If `recv` is used as a branch in
-    /// `select!` and another branch completes first,
-    /// it is guaranteed that no messages were received on this
+    /// This method is cancel safe. If the future is dropped before it
+    /// completes, it is guaranteed that no messages were received on this
     /// channel.
     ///
     /// [`close`]: Self::close
@@ -260,9 +259,8 @@ impl<T> Receiver<T> {
     ///
     /// # Cancel safety
     ///
-    /// This method is cancel safe. If `recv_many` is used as a branch in
-    /// `select!` and another branch completes first,
-    /// it is guaranteed that no messages were received on this
+    /// This method is cancel safe. If the future is dropped before it
+    /// completes, it is guaranteed that no messages were received on this
     /// channel.
     ///
     /// [`close`]: Self::close
@@ -668,9 +666,8 @@ impl<T> Sender<T> {
     ///
     /// # Cancel safety
     ///
-    /// If `send` is used as a branch in `select!` and
-    /// another branch completes first, then it is guaranteed
-    /// that the message was not sent. **However, in that case, the message
+    /// If the future is dropped before it completes, it is guaranteed that
+    /// the message was not sent. **However, in that case, the message
     /// is dropped and will be lost.**
     ///
     /// To avoid losing messages, use [`reserve`](Self::reserve) to reserve

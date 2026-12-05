@@ -145,9 +145,8 @@ impl<T> UnboundedReceiver<T> {
     ///
     /// # Cancel safety
     ///
-    /// This method is cancel safe. If `recv` is used as a branch in
-    /// `select!` and another branch completes first,
-    /// it is guaranteed that no messages were received on this
+    /// This method is cancel safe. If the future is dropped before it
+    /// completes, it is guaranteed that no messages were received on this
     /// channel.
     ///
     /// [`close`]: Self::close
@@ -216,9 +215,8 @@ impl<T> UnboundedReceiver<T> {
     ///
     /// # Cancel safety
     ///
-    /// This method is cancel safe. If `recv_many` is used as a branch in
-    /// `select!` and another branch completes first,
-    /// it is guaranteed that no messages were received on this
+    /// This method is cancel safe. If the future is dropped before it
+    /// completes, it is guaranteed that no messages were received on this
     /// channel.
     ///
     /// [`close`]: Self::close

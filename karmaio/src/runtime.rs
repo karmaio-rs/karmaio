@@ -1,10 +1,20 @@
-//! Runtime, task spawning, blocking work, and opt-in I/O cancellation.
+//! Runtime, task spawning, blocking work, and I/O cancellation.
 //!
-//! # I/O cancellation
+//! # Cancelling I/O
 //!
-//! Wrap an ordinary I/O future with [`FutureExt::with_cancellation`]. A source
-//! owns cancellation authority; its copyable tokens only observe cancellation
-//! and register operations:
+//! karmaio hands I/O to the kernel up front, so stopping an operation is a
+//! request that races its completion. There are two ways to stop I/O:
+//!
+//! - **Drop the future**, as [`select!`](crate::select) and
+//!   [`timeout`](crate::time::timeout) do with the losers. The owned buffer
+//!   is forfeited, and whatever the kernel already did is lost: bytes a
+//!   dropped read received, a connection a dropped accept took from the
+//!   backlog, or bytes a dropped write sent.
+//! - **Cancel it with a [`CancellationSource`]**. Wrap I/O futures with
+//!   [`FutureExt::with_cancellation`] and the source's token; cancelling the
+//!   source cancels every operation they have in flight. A source owns the
+//!   authority to cancel; its copyable tokens only observe cancellation and
+//!   register operations:
 //!
 //! ```ignore
 //! use karmaio::io::AsyncRead;
@@ -18,13 +28,14 @@
 //! let (res, buf) = stream.read(buf).with_cancellation(token).await;
 //! ```
 //!
-//! [`CancellationSource::cancel`] is sticky and non-blocking. The observing
-//! future must still be awaited; a completion that races cancellation may win
-//! and return `Ok`. Dropping an I/O future requests platform cancellation and
-//! forfeits the buffer.
+//! `with_cancellation` is fail-slow: the wrapped future keeps running until
+//! its cancelled operations complete, so buffers come back and a result that
+//! won the race is kept. Call [`fail_fast`](WithCancellation::fail_fast) to
+//! return [`OperationCanceled`] as soon as the source is cancelled instead,
+//! which drops in-flight operations like the first option.
 //!
-//! To time out an operation and recover its buffer, keep the wrapped future and
-//! await it after requesting cancellation:
+//! To time out an operation and recover its buffer, keep the wrapped future
+//! and await it after cancelling:
 //!
 //! ```ignore
 //! use std::pin::pin;
@@ -43,49 +54,56 @@
 //! };
 //! ```
 //!
-//! Nested `.with_cancellation` combinators all apply; cancelling either source
+//! [`CancellationSource::cancel`] is sticky and non-blocking. The observing
+//! future must still be awaited; a completion that races cancellation may win
+//! and return `Ok`. Nested combinators all apply; cancelling any of them
 //! cancels the submitted operation.
 //!
 //! ## Scope and submission
 //!
-//! A cancellation combinator affects karmaio I/O operations submitted while
-//! its inner future is being polled. Bind it before the operation's first poll:
-//! once an operation has been submitted, wrapping later does not attach that
-//! existing operation to the token. Likewise, wrap a multishot stream before
-//! its first [`crate::io::Stream::next`] call.
+//! Both combinators affect karmaio I/O operations submitted while their inner
+//! future is being polled. Bind them before the operation's first poll: once
+//! an operation has been submitted, wrapping later does not attach it.
+//! Likewise, wrap a multishot stream before its first
+//! [`crate::io::Stream::next`] call.
 //!
-//! The combinator does not make arbitrary futures cancellation-aware. For
-//! example, wrapping [`std::future::pending`] does not make it complete when
-//! the source is cancelled. Use [`CancellationToken::cancelled`] when a
-//! non-I/O future needs to observe cancellation cooperatively.
+//! The combinators do not make arbitrary futures cancellation-aware. For
+//! example, wrapping [`std::future::pending`] in `with_cancellation` does not
+//! make it complete when the source is cancelled. Use
+//! [`CancellationToken::cancelled`] when a non-I/O future needs to observe
+//! cancellation cooperatively.
 //!
-//! Cancellation scopes also do not propagate into tasks created with
+//! Cancellation also does not propagate into tasks created with
 //! [`spawn_local`]. A spawned task is polled independently, so pass it a token
 //! explicitly and wrap the karmaio I/O operations inside that task.
-//!
-//! ## Stream ordering
-//!
-//! Platform cancellation is best-effort. If a stream read is dropped without
-//! awaiting its terminal completion, starting another read on the same stream
-//! can race the abandoned read. Cancel and then await the original future when
-//! operation ordering matters.
 
 use crate::task::Task;
 
+mod abort_on_drop;
 pub mod blocking;
 mod cancel;
 pub mod coop;
+mod join_set;
 pub mod local;
+#[cfg(feature = "sync")]
+mod task_tracker;
+mod yield_now;
 
 pub use crate::io::StreamExt;
-pub use crate::task::{JoinError, JoinHandle};
+pub use crate::task::{AbortHandle, Id, JoinError, JoinHandle, task_id, try_task_id};
+pub use abort_on_drop::AbortOnDropHandle;
 pub use blocking::{BlockingPool, BlockingPoolHandle};
 pub(crate) use cancel::map_cancel_result;
 pub use cancel::{
-    CancellationSource, CancellationToken, FutureExt, OperationCanceled, WithCancellation, is_operation_canceled,
-    operation_canceled,
+    CancellationSource, CancellationToken, FutureExt, OperationCanceled, WithCancellation, WithCancellationFailFast,
+    is_operation_canceled, operation_canceled,
 };
+pub use join_set::JoinSet;
 pub use local::{Runtime, spawn_blocking, spawn_local};
+#[cfg(feature = "sync")]
+#[cfg_attr(docsrs, doc(cfg(feature = "sync")))]
+pub use task_tracker::{TaskTracker, TaskTrackerToken};
+pub use yield_now::yield_now;
 
 pub(crate) trait Schedule: Send + Sync + Sized + 'static {
     /// Schedule the task

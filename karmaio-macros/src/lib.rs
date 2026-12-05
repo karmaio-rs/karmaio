@@ -3,6 +3,10 @@
 //! Provides `#[karmaio::main]` and `#[karmaio::test]`.
 //! They build a `karmaio::RuntimeBuilder` and drive the async function with `Runtime::block_on`.
 //!
+//! Also expands `karmaio::join!`, `karmaio::try_join!` and `karmaio::select!`.
+//! Those are invoked through `macro_rules!` wrappers in `karmaio` that pass
+//! along `$crate`; use them rather than the hidden macros here.
+//!
 //! Builder methods can be configured via attribute arguments, e.g.
 //! `#[karmaio::main(blocking_threads = 64, driver_capacity = 2048)]` — each
 //! `method = value` pair is forwarded to the `RuntimeBuilder`.
@@ -11,6 +15,10 @@ use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, quote};
 use syn::{Expr, ItemFn, Meta, Token, parse_macro_input, punctuated::Punctuated};
+
+mod join;
+mod select;
+mod support;
 
 /// Parsed `#[karmaio::main(...)]` / `#[karmaio::test(...)]` arguments.
 ///
@@ -140,4 +148,31 @@ pub fn test(args: TokenStream, item: TokenStream) -> TokenStream {
     let attr = parse_macro_input!(args as RuntimeArgs);
     let input = parse_macro_input!(item as ItemFn);
     expand(attr, input, true)
+}
+
+/// Expands `karmaio::join!`. Not for direct use.
+#[doc(hidden)]
+#[proc_macro]
+pub fn join(input: TokenStream) -> TokenStream {
+    join::expand(input, false)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Expands `karmaio::try_join!`. Not for direct use.
+#[doc(hidden)]
+#[proc_macro]
+pub fn try_join(input: TokenStream) -> TokenStream {
+    join::expand(input, true)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Expands `karmaio::select!`. Not for direct use.
+#[doc(hidden)]
+#[proc_macro]
+pub fn select(input: TokenStream) -> TokenStream {
+    select::expand(input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }

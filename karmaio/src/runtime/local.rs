@@ -53,18 +53,17 @@ scoped_thread_local!(pub(crate) static CURRENT_TIMER: Rc<RefCell<Timer>>);
 /// - **Detach** — dropping an in-progress I/O future (for example via `select!`
 ///   or a timeout) requests platform cancellation and detaches from the
 ///   result. The payload stays alive until the target completion. The buffer
-///   is forfeited; a completion that races cancellation may still have done
-///   work on a stream.
-/// - **Cancel** — [`crate::runtime::CancellationSource::cancel`] requests platform
-///   cancellation of operations registered with
+///   is forfeited, and the result of an operation that completed anyway is
+///   lost.
+/// - **Cancel** — [`crate::runtime::CancellationSource::cancel`] requests
+///   platform cancellation of operations registered with
 ///   [`crate::runtime::FutureExt::with_cancellation`]. Await the same future
-///   to observe a terminal outcome and recover the buffer. A completion that
-///   races cancellation may still return `Ok`. See
-///   [`crate::runtime::is_operation_canceled`].
+///   to observe its terminal outcome and recover the buffer. A completion that races cancellation may still return `Ok`.
+///   See [`crate::runtime::is_operation_canceled`].
 ///
-/// Platform cancellation is best-effort. Do not start a same-direction stream
-/// operation after dropping its predecessor when ordering matters; cancel and
-/// await the predecessor's terminal completion first.
+/// Platform cancellation is best-effort. Do not start a write on a stream
+/// after dropping an earlier write when ordering matters; cancel and await
+/// the earlier write's terminal completion first.
 pub struct Runtime {
     pub(crate) scheduler: Scheduler,
     pub(crate) timer: Rc<RefCell<Timer>>,
@@ -172,7 +171,9 @@ impl Runtime {
                                 return output;
                             }
 
-                            if self.scheduler.tasks.is_empty() {
+                            // A yielded task counts as runnable work: it must
+                            // not park the thread, only wait for one driver turn.
+                            if self.scheduler.tasks.is_empty() && !self.scheduler.has_deferred() {
                                 // No task to execute, we should wait for io blockingly
                                 break;
                             }
@@ -182,12 +183,14 @@ impl Runtime {
                             self.driver
                                 .turn(Some(Duration::ZERO))
                                 .expect("Failed to poll I/O events");
+                            self.scheduler.wake_deferred();
                         }
 
                         // Wait for I/O (or a cross-thread wake from the remote
                         // scheduler / blocking pool), then apply completions.
                         let timeout = self.timer.borrow().min_timeout();
                         self.driver.turn(timeout).expect("Failed to wait for I/O events");
+                        self.scheduler.wake_deferred();
                         self.timer.borrow_mut().wake();
                         // Note: we do *not* drain the remote task queue here. The
                         // next iteration of the inner loop drains at tick start.
@@ -299,6 +302,16 @@ where
     })
 }
 
+/// Wakes `waker` after the current runtime next polls its driver, or right
+/// away outside a runtime.
+pub(crate) fn defer(waker: &Waker) {
+    if CURRENT_SCHEDULER.is_set() {
+        CURRENT_SCHEDULER.with(|scheduler| scheduler.defer(waker));
+    } else {
+        waker.wake_by_ref();
+    }
+}
+
 /// Returns `true` while the current thread is driving a karmaio runtime.
 #[cfg(feature = "sync")]
 pub(crate) fn in_runtime_context() -> bool {
@@ -381,6 +394,39 @@ mod tests {
         let err = runtime.block_on(task).expect_err("task should be cancelled");
 
         assert!(err.is_cancelled());
+    }
+
+    #[test]
+    fn task_ids_are_visible_from_handles_tasks_and_errors() {
+        let mut runtime = Runtime::new().expect("runtime should start");
+        runtime.block_on(async {
+            assert_eq!(crate::runtime::try_task_id(), None);
+
+            let task = super::spawn_local(async { crate::runtime::task_id() });
+            let id = task.id();
+            assert_eq!(task.await.expect("task should succeed"), id);
+
+            let task = super::spawn_local(pending::<()>());
+            let id = task.id();
+            task.abort();
+            assert_eq!(task.await.expect_err("task should be cancelled").id(), id);
+        });
+    }
+
+    #[test]
+    fn abort_handle_cancels_from_another_thread() {
+        let mut runtime = Runtime::new().expect("runtime should start");
+        runtime.block_on(async {
+            let task = super::spawn_local(pending::<()>());
+            let abort = task.abort_handle();
+            assert_eq!(abort.id(), task.id());
+
+            thread::spawn(move || abort.abort())
+                .join()
+                .expect("abort thread should finish");
+
+            assert!(task.await.expect_err("task should be cancelled").is_cancelled());
+        });
     }
 
     #[test]

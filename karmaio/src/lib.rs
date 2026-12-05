@@ -34,6 +34,13 @@ pub mod sync;
 #[cfg_attr(docsrs, doc(cfg(feature = "tls-rustls")))]
 pub mod tls;
 
+// Support for the code `join!`, `try_join!` and `select!` expand to.
+#[cfg(feature = "macros")]
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::macros::support::*;
+}
+
 pub(crate) mod driver;
 pub(crate) mod slab;
 pub(crate) mod task;

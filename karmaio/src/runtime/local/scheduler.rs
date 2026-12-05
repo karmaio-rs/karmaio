@@ -3,6 +3,7 @@ use std::{
     collections::{HashMap, VecDeque},
     future::Future,
     sync::{Arc, Mutex},
+    task::Waker,
     thread::{self, ThreadId},
 };
 
@@ -26,6 +27,8 @@ pub(crate) struct Scheduler {
     pub(crate) tasks: LocalTaskQueue<ScheduleHandle>,
     remote: RemoteTaskQueue,
     owned: RefCell<HashMap<TaskId, OwnedTask<ScheduleHandle>>>,
+    /// Wakers of tasks that yielded, woken after the next driver turn.
+    deferred: RefCell<Vec<Waker>>,
 }
 
 impl Default for Scheduler {
@@ -34,6 +37,7 @@ impl Default for Scheduler {
             tasks: LocalTaskQueue::default(),
             remote: RemoteTaskQueue::default(),
             owned: RefCell::new(HashMap::new()),
+            deferred: RefCell::new(Vec::new()),
         }
     }
 }
@@ -66,6 +70,27 @@ impl Scheduler {
     /// completion-based runtimes.
     pub(crate) fn tick(&self) {
         self.remote.drain_into(&self.tasks);
+    }
+
+    /// Wakes `waker` only after the driver has been polled again.
+    pub(crate) fn defer(&self, waker: &Waker) {
+        let mut deferred = self.deferred.borrow_mut();
+        // A task that yields in a loop registers the same waker each time.
+        if !deferred.last().is_some_and(|last| last.will_wake(waker)) {
+            deferred.push(waker.clone());
+        }
+    }
+
+    /// Whether a yielded task is waiting for the next driver turn.
+    pub(crate) fn has_deferred(&self) -> bool {
+        !self.deferred.borrow().is_empty()
+    }
+
+    /// Wakes every task that yielded before the last driver turn.
+    pub(crate) fn wake_deferred(&self) {
+        // Take the list first: waking may re-enter `defer`.
+        let deferred = std::mem::take(&mut *self.deferred.borrow_mut());
+        deferred.into_iter().for_each(Waker::wake);
     }
 
     pub(crate) fn spawn<F>(&self, future: F) -> JoinHandle<F::Output>

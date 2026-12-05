@@ -277,7 +277,7 @@ impl<T> OnceCell<T> {
                 Ok(permit) => {
                     debug_assert!(!self.initialized());
 
-                    // If `f()` panics or `select!` is called, this
+                    // If `f()` panics or this future is dropped, this
                     // `get_or_init` call is aborted and the semaphore permit is
                     // dropped.
                     let value = f().await;
@@ -325,7 +325,7 @@ impl<T> OnceCell<T> {
                 Ok(permit) => {
                     debug_assert!(!self.initialized());
 
-                    // If `f()` panics or `select!` is called, this
+                    // If `f()` panics or this future is dropped, this
                     // `get_or_try_init` call is aborted and the semaphore
                     // permit is dropped.
                     let value = f().await;

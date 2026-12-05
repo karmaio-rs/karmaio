@@ -200,10 +200,9 @@ pub struct Sender<T> {
 ///
 /// # Cancel safety
 ///
-/// Awaiting a `&mut Receiver<T>` is cancel safe. If it is used as a branch in
-/// `select!` and another branch completes first, it is
-/// guaranteed that no message was received on this
-/// channel.
+/// Awaiting a `&mut Receiver<T>` is cancel safe. If the future is dropped
+/// before it completes, it is guaranteed that no message was received on
+/// this channel.
 ///
 /// # Examples
 ///
@@ -446,8 +445,8 @@ impl<T> Sender<T> {
     /// A [`Receiver`] is closed by either calling [`close`] explicitly or the
     /// [`Receiver`] value is dropped.
     ///
-    /// This function is useful when paired with `select!` to abort a
-    /// computation when the receiver is no longer interested in the result.
+    /// Race it against a computation to abort the computation once the
+    /// receiver is no longer interested in the result.
     ///
     /// # Return
     ///

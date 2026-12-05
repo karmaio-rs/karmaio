@@ -9,7 +9,7 @@ use crate::{
     task::{join, state::State, vtable::VTable},
 };
 
-use super::{header::Header, trailer::Trailer};
+use super::{Id, header::Header, trailer::Trailer};
 
 pub(crate) enum Stage<F: Future> {
     Running(F),
@@ -32,6 +32,7 @@ impl<F: Future, S: Schedule> InternalTask<F, S> {
             header: Header {
                 state: State::new(),
                 vtable: VTable::new::<F, S>(),
+                id: Id::next(),
             },
             scheduler,
             future: UnsafeCell::new(Stage::Running(future)),

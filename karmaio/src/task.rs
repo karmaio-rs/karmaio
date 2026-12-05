@@ -5,7 +5,9 @@ use raw::RawTask;
 
 use crate::runtime::Schedule;
 
+mod abort;
 pub(crate) mod header;
+mod id;
 pub(crate) mod internal;
 pub(crate) mod join;
 pub(crate) mod raw;
@@ -15,6 +17,9 @@ mod vtable;
 pub(crate) mod waker;
 
 // Public task API (re-exported from `runtime` / crate root as needed).
+pub use abort::AbortHandle;
+pub(crate) use id::enter as enter_id;
+pub use id::{Id, task_id, try_task_id};
 pub use join::{JoinError, JoinHandle};
 
 /// Stable identity for a task allocation.

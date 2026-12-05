@@ -733,10 +733,9 @@ impl<T> Receiver<T> {
     ///
     /// # Cancel safety
     ///
-    /// This method is cancel safe. If you use it as a branch in
-    /// `select!` and another branch
-    /// completes first, then it is guaranteed that no values have been marked
-    /// seen by this call to `changed`.
+    /// This method is cancel safe. If the future is dropped before it
+    /// completes, it is guaranteed that no values have been marked seen by
+    /// this call to `changed`.
     ///
     /// [`Sender`]: struct@Sender
     ///
@@ -801,10 +800,9 @@ impl<T> Receiver<T> {
     ///
     /// # Cancel safety
     ///
-    /// This method is cancel safe. If you use it as a branch in
-    /// `select!` and another branch
-    /// completes first, then it is guaranteed that the last seen value `val`
-    /// (if any) satisfies `f(val) == false`.
+    /// This method is cancel safe. If the future is dropped before it
+    /// completes, it is guaranteed that the last seen value `val` (if any)
+    /// satisfies `f(val) == false`.
     ///
     /// # Panics
     ///

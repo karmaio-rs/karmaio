@@ -14,7 +14,9 @@ use karmaio::stream::Stream;
 
 #[karmaio::test]
 async fn tcp_recv_multi_reads_multiple_chunks() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
 
     let client = thread::spawn(move || {
@@ -50,7 +52,9 @@ async fn tcp_recv_multi_reads_multiple_chunks() {
 
 #[karmaio::test]
 async fn tcp_recv_multi_via_trait() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
 
     let _client = thread::spawn(move || {
@@ -73,7 +77,9 @@ async fn tcp_recv_multi_via_trait() {
 
 #[karmaio::test]
 async fn tcp_recv_multi_drop_cancels() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
 
     let client = thread::spawn(move || {
@@ -95,7 +101,9 @@ async fn tcp_recv_multi_drop_cancels() {
 
 #[karmaio::test]
 async fn tcp_recv_multi_ends_cleanly_on_eof() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
 
     let client = thread::spawn(move || std::net::TcpStream::connect(addr).expect("connect"));
@@ -111,9 +119,7 @@ async fn tcp_recv_multi_ends_cleanly_on_eof() {
 fn recv_multi_ends_when_its_runtime_is_dropped() {
     let mut runtime = karmaio::RuntimeBuilder::new().build().expect("runtime");
     let mut recv = runtime.block_on(async {
-        let socket = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-            .await
-            .expect("bind socket");
+        let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind socket");
         socket.recv_multi().expect("recv_multi")
     });
     drop(runtime);
@@ -127,14 +133,10 @@ fn recv_multi_ends_when_its_runtime_is_dropped() {
 
 #[karmaio::test]
 async fn connected_udp_recv_multi_preserves_empty_datagram() {
-    let server = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind server");
+    let server = UdpSocket::bind("127.0.0.1:0").await.expect("bind server");
     let server_addr = server.local_addr().unwrap();
 
-    let client = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind client");
+    let client = UdpSocket::bind("127.0.0.1:0").await.expect("bind client");
     client.connect(server_addr).await.expect("connect");
     let client_addr = client.local_addr().unwrap();
     server.connect(client_addr).await.expect("server connect");

@@ -12,7 +12,10 @@ use crate::{
     buf::{BufResult, IoBuf, IoBufMut, IoVectoredBuf, IoVectoredBufMut},
     driver::helpers::socket::Socket,
     io::{AsyncRead, AsyncWrite, IntoOwnedSplit, ReuniteError, ReuniteOwned},
-    net::split::{OwnedReadHalf, OwnedWriteHalf, ReadHalf, WriteHalf, split},
+    net::{
+        ToSocketAddrs, each_addr,
+        split::{OwnedReadHalf, OwnedWriteHalf, ReadHalf, WriteHalf, split},
+    },
 };
 
 #[cfg(windows)]
@@ -33,11 +36,24 @@ pub struct TcpStream {
 }
 
 impl TcpStream {
-    /// Opens a TCP connection to a remote host at the given `SocketAddr`
+    /// Opens a TCP connection to a remote host.
+    ///
+    /// `addr` can be a [`SocketAddr`] or anything else that implements
+    /// [`ToSocketAddrs`], such as `"example.com:80"`. If it resolves to several
+    /// addresses, each is tried in turn until one connects.
     ///
     /// On Windows, the socket is automatically bound to an unspecified address
     /// before connecting, as required by `ConnectEx`.
-    pub async fn connect(addr: SocketAddr) -> std::io::Result<TcpStream> {
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from resolving `addr`, or from the last address tried.
+    /// A canceled attempt ends the search.
+    pub async fn connect<A: ToSocketAddrs>(addr: A) -> std::io::Result<TcpStream> {
+        each_addr(addr, Self::connect_addr).await
+    }
+
+    async fn connect_addr(addr: SocketAddr) -> std::io::Result<TcpStream> {
         let socket = Socket::new(addr, socket2::Type::STREAM)?;
 
         // ConnectEx on Windows requires the socket to be bound before calling it.

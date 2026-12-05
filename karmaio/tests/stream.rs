@@ -231,7 +231,7 @@ mod io {
     /// Losing a race must cancel that receive and wait for it, not drop it.
     #[karmaio::test]
     async fn timeout_settles_a_raw_receive_instead_of_dropping_it() {
-        let receiver = UdpSocket::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let addr = receiver.local_addr().unwrap();
         let mut datagrams = RawRecv(receiver).timeout(Duration::from_millis(10));
 
@@ -240,7 +240,7 @@ mod io {
         let settled = datagrams.next().await.unwrap().unwrap();
         assert!(is_operation_canceled(&settled.unwrap_err()));
 
-        let sender = UdpSocket::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         sender.send_to(b"ping".to_vec(), addr).await.0.unwrap();
         assert_eq!(datagrams.next().await.unwrap().unwrap().unwrap(), b"ping");
     }
@@ -249,7 +249,7 @@ mod io {
     /// neither canceled nor restarted.
     #[karmaio::test]
     async fn timeout_leaves_an_unfold_step_running() {
-        let receiver = UdpSocket::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let addr = receiver.local_addr().unwrap();
         let datagrams = stream::unfold(receiver, |socket| async move {
             let BufResult(result, buf) = socket.recv(Vec::with_capacity(64)).await;
@@ -259,7 +259,7 @@ mod io {
 
         assert!(datagrams.next().await.unwrap().is_err());
         assert!(datagrams.next().await.unwrap().is_err());
-        let sender = UdpSocket::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         sender.send_to(b"ping".to_vec(), addr).await.0.unwrap();
         assert_eq!(datagrams.next().await.unwrap().unwrap().unwrap(), b"ping");
     }
@@ -275,7 +275,7 @@ mod io {
         };
         use karmaio::net::tcp::{TcpListener, TcpStream};
 
-        let listener = TcpListener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (client, accepted) = karmaio::join!(TcpStream::connect(addr), listener.accept());
         let mut client = client.unwrap();

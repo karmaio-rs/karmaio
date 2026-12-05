@@ -45,6 +45,12 @@ karmaio = { version = "0.1.1", features = ["fs", "signal"] }
 karmaio = { version = "0.1.1", features = ["macros", "net", "tls"] }
 ```
 
+## Host names
+
+`TcpStream::connect`, `TcpListener::bind`, `UdpSocket::bind` and `UdpSocket::connect` accept any `karmaio::net::ToSocketAddrs`, such as a `SocketAddr`, `"example.com:80"` or `("example.com", 80)`, and try each resolved address in turn. `karmaio::net::lookup_host` resolves without connecting. `send_to` and `TcpSocket` take a `SocketAddr`.
+
+Names are looked up with the system resolver: asynchronously (`GetAddrInfoExW`) on Windows, and on the runtime's blocking pool elsewhere, where a lookup that has started cannot be interrupted. IP addresses need no lookup.
+
 ## TLS
 
 `karmaio::tls` drives Rustls directly over Karmaio's owned-buffer I/O traits. The `tls` convenience feature selects `ring`, TLS 1.3, and TLS 1.2; applications can instead select `tls-ring` or `tls-aws-lc-rs`, with optional `tls12`.

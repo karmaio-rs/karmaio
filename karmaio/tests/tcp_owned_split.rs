@@ -15,15 +15,17 @@ use partial_io::{PartialReader, PartialWriter};
 
 const PAYLOAD: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()";
 
-fn bind() -> (TcpListener, SocketAddr) {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+async fn bind() -> (TcpListener, SocketAddr) {
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
     (listener, addr)
 }
 
 #[karmaio::test]
 async fn owned_halves_used_concurrently_in_separate_tasks() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
 
     let server = spawn_local(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
@@ -52,7 +54,7 @@ async fn owned_halves_used_concurrently_in_separate_tasks() {
 
 #[karmaio::test]
 async fn partial_reads_and_writes_span_multiple_operations() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
 
     let server = spawn_local(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
@@ -100,7 +102,7 @@ async fn partial_reads_and_writes_span_multiple_operations() {
 
 #[karmaio::test]
 async fn dropping_read_half_keeps_write_half_usable() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
 
     let server = spawn_local(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
@@ -122,7 +124,7 @@ async fn dropping_read_half_keeps_write_half_usable() {
 
 #[karmaio::test]
 async fn dropping_write_half_half_closes_but_reads_continue() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
 
     let server = spawn_local(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
@@ -156,7 +158,7 @@ async fn dropping_write_half_half_closes_but_reads_continue() {
 
 #[karmaio::test]
 async fn explicit_write_half_shutdown_then_reads_succeed() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
 
     let server = spawn_local(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
@@ -191,7 +193,7 @@ async fn explicit_write_half_shutdown_then_reads_succeed() {
 
 #[karmaio::test]
 async fn matching_halves_can_be_reunited_repeatedly() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
 
     let server = spawn_local(async move {
         let (socket, _) = listener.accept().await.unwrap();
@@ -214,7 +216,7 @@ async fn matching_halves_can_be_reunited_repeatedly() {
 
 #[karmaio::test]
 async fn mismatched_halves_fail_reunite_without_resource_loss() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
 
     let server = spawn_local(async move {
         for _ in 0..2 {
@@ -258,7 +260,7 @@ async fn mismatched_halves_fail_reunite_without_resource_loss() {
 #[cfg(target_os = "linux")]
 #[karmaio::test]
 async fn reunite_rejects_while_detached_read_is_in_flight() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
 
     // The server stays silent first, so the client's read remains pending.
     let server = spawn_local(async move {
@@ -304,7 +306,7 @@ async fn reunite_rejects_while_detached_read_is_in_flight() {
 async fn descriptor_is_released_when_last_owner_disappears() {
     use std::os::fd::AsRawFd;
 
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
 
     // One accept per original connection plus one per candidate below.
     let server = spawn_local(async move {

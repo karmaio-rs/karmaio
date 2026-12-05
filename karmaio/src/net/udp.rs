@@ -10,6 +10,7 @@ use crate::buf::PooledBuf;
 use crate::{
     buf::{BufResult, IoBuf, IoBufMut, IoVectoredBuf, IoVectoredBufMut},
     driver::helpers::socket::Socket,
+    net::{ToSocketAddrs, each_addr},
 };
 
 #[cfg(windows)]
@@ -97,13 +98,23 @@ impl RecvDatagram {
 impl UdpSocket {
     /// Creates a new UDP socket and attempt to bind it to the addr provided.
     ///
-    /// Returns a new instance of [`UdpSock  et`] on success,
+    /// Returns a new instance of [`UdpSocket`] on success,
     /// or an [`io::Error`](std::io::Error) on failure.
-    pub async fn bind(socket_addr: SocketAddr) -> std::io::Result<UdpSocket> {
-        let socket = Socket::bind(socket_addr, socket2::Type::DGRAM)?;
-        socket.set_async_flags()?;
-
-        Ok(UdpSocket { inner: socket })
+    ///
+    /// `addr` can be a [`SocketAddr`] or anything else that implements
+    /// [`ToSocketAddrs`], such as `"localhost:8080"`. If it resolves to several
+    /// addresses, the socket is bound to the first one that works.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from resolving `addr`, or from the last address tried.
+    pub async fn bind<A: ToSocketAddrs>(addr: A) -> std::io::Result<UdpSocket> {
+        each_addr(addr, async |addr| {
+            let socket = Socket::bind(addr, socket2::Type::DGRAM)?;
+            socket.set_async_flags()?;
+            Ok(UdpSocket { inner: socket })
+        })
+        .await
     }
 
     /// Closes the socket after in-flight operations complete.
@@ -132,8 +143,16 @@ impl UdpSocket {
     /// Note: UDP is connectionless, so a successful `connect` call does not execute
     /// a handshake or validation of the remote peer of any kind.
     /// Any errors would not be detected until the first send.
-    pub async fn connect(&self, socket_addr: SocketAddr) -> std::io::Result<()> {
-        self.inner.connect(SockAddr::from(socket_addr)).await
+    ///
+    /// `addr` can be a [`SocketAddr`] or anything else that implements
+    /// [`ToSocketAddrs`], such as `"example.com:53"`. If it resolves to several
+    /// addresses, they are tried in turn until the socket accepts one.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from resolving `addr`, or from the last address tried.
+    pub async fn connect<A: ToSocketAddrs>(&self, addr: A) -> std::io::Result<()> {
+        each_addr(addr, async |addr| self.inner.connect(SockAddr::from(addr)).await).await
     }
 
     /// Sends data on the connected socket

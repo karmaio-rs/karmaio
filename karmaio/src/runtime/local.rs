@@ -938,15 +938,16 @@ mod tests {
             time::{Duration, timeout},
         };
 
-        let listener =
-            TcpListener::bind("127.0.0.1:0".parse().expect("valid loopback address")).expect("bind loopback listener");
+        let mut runtime = Runtime::new().expect("runtime should start");
+        let listener = runtime
+            .block_on(TcpListener::bind("127.0.0.1:0"))
+            .expect("bind loopback listener");
         let address = listener.local_addr().expect("read listener address");
         let connector = thread::spawn(move || {
             thread::sleep(std::time::Duration::from_millis(25));
             std::net::TcpStream::connect(address).expect("connect to loopback listener")
         });
 
-        let mut runtime = Runtime::new().expect("runtime should start");
         let accepted = runtime.block_on(async move {
             let spinner = super::spawn_local(std::future::poll_fn(|cx| {
                 cx.waker().wake_by_ref();

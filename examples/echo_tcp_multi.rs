@@ -33,7 +33,7 @@ use karmaio::stream::Stream;
 #[karmaio::main]
 async fn main() -> std::io::Result<()> {
     let addr: SocketAddr = "127.0.0.1:8080".parse().unwrap();
-    let listener = TcpListener::bind(addr)?;
+    let listener = TcpListener::bind(addr).await?;
     println!("Listening on: {addr} (incoming / multishot accept)");
 
     let mut incoming = listener.incoming()?;

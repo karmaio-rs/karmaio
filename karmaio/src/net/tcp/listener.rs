@@ -2,7 +2,10 @@ use std::net::SocketAddr;
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 
-use crate::{driver::helpers::socket::Socket, net::tcp::TcpStream};
+use crate::{
+    driver::helpers::socket::Socket,
+    net::{ToSocketAddrs, each_addr, tcp::TcpStream},
+};
 
 #[cfg(windows)]
 use std::os::windows::io::{AsRawSocket, FromRawSocket, RawSocket};
@@ -69,10 +72,21 @@ impl TcpListener {
     /// The returned listener is ready for accepting connections.
     ///
     /// Binding with a port number of 0 will request that the OS to assign a port to this listener.
-    pub fn bind(addr: SocketAddr) -> std::io::Result<Self> {
-        let socket = Socket::bind(addr, socket2::Type::STREAM)?;
-        socket.listen(128)?;
-        Ok(TcpListener { inner: socket })
+    ///
+    /// `addr` can be a [`SocketAddr`] or anything else that implements
+    /// [`ToSocketAddrs`], such as `"localhost:8080"`. If it resolves to several
+    /// addresses, the listener is bound to the first one that works.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from resolving `addr`, or from the last address tried.
+    pub async fn bind<A: ToSocketAddrs>(addr: A) -> std::io::Result<Self> {
+        each_addr(addr, async |addr| {
+            let socket = Socket::bind(addr, socket2::Type::STREAM)?;
+            socket.listen(128)?;
+            Ok(TcpListener { inner: socket })
+        })
+        .await
     }
 
     /// Closes the listener after in-flight operations complete.

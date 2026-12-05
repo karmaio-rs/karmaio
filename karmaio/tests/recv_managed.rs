@@ -14,7 +14,9 @@ use karmaio::time::sleep;
 
 #[karmaio::test]
 async fn tcp_recv_managed_reads_payload() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
 
     let client = thread::spawn(move || {
@@ -43,7 +45,9 @@ async fn tcp_recv_managed_reads_payload() {
 
 #[karmaio::test(buffer_pool_size = 1, buffer_pool_buffer_len = 1)]
 async fn owned_read_half_returns_exact_ranges_and_recycles_leases() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
     let client = thread::spawn(move || {
         let mut stream = std::net::TcpStream::connect(addr).expect("connect");
@@ -76,7 +80,9 @@ async fn owned_read_half_returns_exact_ranges_and_recycles_leases() {
 
 #[karmaio::test]
 async fn owned_read_half_managed_read_observes_cancellation() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
     let client = thread::spawn(move || std::net::TcpStream::connect(addr).expect("connect"));
 
@@ -103,7 +109,9 @@ async fn owned_read_half_managed_read_observes_cancellation() {
 
 #[karmaio::test]
 async fn owned_read_half_managed_read_reports_connection_error() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
     let client = thread::spawn(move || {
         let stream = std::net::TcpStream::connect(addr).expect("connect");
@@ -127,14 +135,10 @@ async fn owned_read_half_managed_read_reports_connection_error() {
 
 #[karmaio::test]
 async fn connected_udp_recv_managed() {
-    let server = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind server");
+    let server = UdpSocket::bind("127.0.0.1:0").await.expect("bind server");
     let server_addr = server.local_addr().unwrap();
 
-    let client = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind client");
+    let client = UdpSocket::bind("127.0.0.1:0").await.expect("bind client");
     client.connect(server_addr).await.expect("connect");
     let client_addr = client.local_addr().unwrap();
     server.connect(client_addr).await.expect("server connect");
@@ -149,14 +153,10 @@ async fn connected_udp_recv_managed() {
 
 #[karmaio::test]
 async fn connected_udp_recv_managed_preserves_empty_datagram() {
-    let server = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind server");
+    let server = UdpSocket::bind("127.0.0.1:0").await.expect("bind server");
     let server_addr = server.local_addr().unwrap();
 
-    let client = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind client");
+    let client = UdpSocket::bind("127.0.0.1:0").await.expect("bind client");
     client.connect(server_addr).await.expect("connect");
     let client_addr = client.local_addr().unwrap();
     server.connect(client_addr).await.expect("server connect");
@@ -170,14 +170,10 @@ async fn connected_udp_recv_managed_preserves_empty_datagram() {
 
 #[karmaio::test]
 async fn connected_udp_recv_managed_reports_truncation() {
-    let server = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind server");
+    let server = UdpSocket::bind("127.0.0.1:0").await.expect("bind server");
     let server_addr = server.local_addr().unwrap();
 
-    let client = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind client");
+    let client = UdpSocket::bind("127.0.0.1:0").await.expect("bind client");
     client.connect(server_addr).await.expect("connect");
     let client_addr = client.local_addr().unwrap();
     server.connect(client_addr).await.expect("server connect");
@@ -194,7 +190,9 @@ async fn connected_udp_recv_managed_reports_truncation() {
 async fn managed_reader_handles_reach_the_socket_through_generic_readers() {
     use karmaio::io::{AsyncRead, BufReader};
 
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
     let client = thread::spawn(move || {
         let mut stream = std::net::TcpStream::connect(addr).expect("connect");

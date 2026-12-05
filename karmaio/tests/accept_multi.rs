@@ -19,7 +19,9 @@ use karmaio::stream::{Stream, StreamExt};
 
 #[karmaio::test]
 async fn tcp_incoming_accepts_multiple_clients() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
 
     let clients = thread::spawn(move || {
@@ -90,7 +92,9 @@ async fn unix_incoming_accepts_multiple_clients() {
 
 #[karmaio::test]
 async fn tcp_incoming_drop_cancels_and_oneshot_still_works() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
 
     {
@@ -119,7 +123,9 @@ async fn tcp_incoming_drop_cancels_and_oneshot_still_works() {
 
 #[karmaio::test]
 async fn tcp_incoming_cancelled_before_first_poll_does_not_submit() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let source = CancellationSource::new();
     source.cancel();
 
@@ -134,7 +140,9 @@ async fn tcp_incoming_cancelled_before_first_poll_does_not_submit() {
 
 #[karmaio::test]
 async fn tcp_incoming_pending_next_observes_token_cancellation() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let source = CancellationSource::new();
     let token = source.token();
     let mut incoming = listener.incoming().expect("incoming").with_cancellation(token);
@@ -153,7 +161,9 @@ async fn tcp_incoming_pending_next_observes_token_cancellation() {
 
 #[karmaio::test]
 async fn tcp_incoming_with_spawned_handlers() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
 
     let server = spawn_local(async move {
@@ -180,7 +190,9 @@ async fn tcp_incoming_with_spawned_handlers() {
 
 #[karmaio::test(multishot_accept_capacity = 1)]
 async fn tcp_incoming_capacity_closes_overflow_and_ends_stream() {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
     let mut incoming = listener.incoming().expect("incoming");
 

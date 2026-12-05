@@ -66,8 +66,10 @@ impl AsyncWrite for Recording {
     }
 }
 
-fn bind() -> (TcpListener, SocketAddr) {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+async fn bind() -> (TcpListener, SocketAddr) {
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
     (listener, addr)
 }
@@ -370,7 +372,7 @@ async fn failed_encode_never_reaches_the_wire() {
 
 #[karmaio::test]
 async fn pending_read_never_blocks_a_write_and_survives_being_dropped() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let server = spawn_local(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let (result, frame) = socket.read_exact(Box::new([0u8; 9])).await.into_parts();
@@ -398,7 +400,7 @@ async fn pending_read_never_blocks_a_write_and_survives_being_dropped() {
 
 #[karmaio::test]
 async fn split_halves_run_in_separate_tasks() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let server = spawn_local(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let (mut reader, mut writer) = Framed::new(socket, LengthDelimitedCodec::new()).split();

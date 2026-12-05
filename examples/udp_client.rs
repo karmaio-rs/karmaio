@@ -14,7 +14,7 @@ use karmaio::net::udp::UdpSocket;
 
 #[karmaio::main]
 async fn main() -> std::io::Result<()> {
-    let socket = UdpSocket::bind("127.0.0.1:0".parse().unwrap()).await?;
+    let socket = UdpSocket::bind("127.0.0.1:0").await?;
     let local_addr = socket.local_addr()?;
     println!("bound to: {local_addr}");
 

@@ -27,7 +27,7 @@ use karmaio::stream::Stream;
 #[karmaio::main]
 async fn main() -> std::io::Result<()> {
     let addr: SocketAddr = "127.0.0.1:8081".parse().unwrap();
-    let listener = TcpListener::bind(addr)?;
+    let listener = TcpListener::bind(addr).await?;
     println!("incoming on {addr}");
     println!("connect with: nc 127.0.0.1 8081");
 

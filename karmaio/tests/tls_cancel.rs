@@ -46,7 +46,7 @@ struct BlockingTransport {
 
 impl BlockingTransport {
     async fn new(inner: TcpStream) -> (Self, Rc<BlockControl>) {
-        let (listener, address) = bind();
+        let (listener, address) = bind().await;
         let connector = spawn_local(async move { TcpStream::connect(address).await.unwrap() });
         let (blocker_peer, _) = listener.accept().await.unwrap();
         let blocker = connector.await.unwrap();
@@ -167,8 +167,8 @@ impl IntoOwnedSplit for BlockingTransport {
     }
 }
 
-fn bind() -> (TcpListener, SocketAddr) {
-    let listener = TcpListener::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+async fn bind() -> (TcpListener, SocketAddr) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     (listener, address)
 }
@@ -214,7 +214,7 @@ async fn poll_pending_once<F: Future>(mut future: Pin<&mut F>) {
 #[karmaio::test]
 async fn cancel_pending_client_handshake_is_recognizable() {
     let (client, _) = configs();
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let _server = spawn_local(async move {
         let _socket = listener.accept().await.unwrap();
         sleep(Duration::from_secs(30)).await;
@@ -240,7 +240,7 @@ async fn cancel_pending_client_handshake_is_recognizable() {
 #[karmaio::test]
 async fn cancel_pending_server_handshake_is_recognizable() {
     let (_, server) = configs();
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let client = spawn_local(async move {
         let _socket = TcpStream::connect(address).await.unwrap();
         sleep(Duration::from_secs(30)).await;
@@ -266,7 +266,7 @@ async fn cancel_pending_server_handshake_is_recognizable() {
 #[karmaio::test]
 async fn cancel_client_handshake_during_output_write_is_recognizable() {
     let (client, _) = configs();
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server = spawn_local(async move {
         let _socket = listener.accept().await.unwrap();
         sleep(Duration::from_secs(30)).await;
@@ -290,7 +290,7 @@ async fn cancel_client_handshake_during_output_write_is_recognizable() {
 #[karmaio::test]
 async fn cancel_established_read_returns_buffer_and_poisons_stream() {
     let (client, server) = configs();
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let _stream = TlsAcceptor::new(server).accept(socket).await.unwrap();
@@ -322,7 +322,7 @@ async fn cancel_established_read_returns_buffer_and_poisons_stream() {
 #[karmaio::test]
 async fn cancel_blocked_write_returns_buffer_and_poisons_stream() {
     let (client, server) = configs();
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let _stream = TlsAcceptor::new(server).accept(socket).await.unwrap();
@@ -354,7 +354,7 @@ async fn cancel_blocked_write_returns_buffer_and_poisons_stream() {
 async fn cancel_flush_and_shutdown_poison_the_stream() {
     let (client, server) = configs();
 
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local({
         let server = server.clone();
         async move {
@@ -384,7 +384,7 @@ async fn cancel_flush_and_shutdown_poison_the_stream() {
     assert!(is_operation_canceled(result.as_ref().unwrap_err()), "{result:?}");
     server_task.abort();
 
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let _stream = TlsAcceptor::new(server).accept(socket).await.unwrap();
@@ -414,7 +414,7 @@ async fn cancel_read_generated_key_update_write_returns_the_read_buffer() {
     let (client, server) = configs();
     let send_update = Rc::new(Cell::new(false));
     let update_sent = Rc::new(Cell::new(false));
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local({
         let send_update = send_update.clone();
         let update_sent = update_sent.clone();
@@ -468,7 +468,7 @@ async fn cancel_fatal_alert_drain_preserves_the_protocol_error() {
     let (client, server) = configs();
     let send_invalid_record = Rc::new(Cell::new(false));
     let invalid_record_sent = Rc::new(Cell::new(false));
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local({
         let send_invalid_record = send_invalid_record.clone();
         let invalid_record_sent = invalid_record_sent.clone();
@@ -521,7 +521,7 @@ async fn cancel_fatal_alert_drain_preserves_the_protocol_error() {
 #[karmaio::test]
 async fn client_and_server_tls_halves_run_in_separate_local_tasks() {
     let (client, server) = configs();
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let stream = TlsAcceptor::new(server).accept(socket).await.unwrap();
@@ -559,7 +559,7 @@ async fn client_and_server_tls_halves_run_in_separate_local_tasks() {
 #[karmaio::test]
 async fn blocked_tls_write_does_not_prevent_plaintext_read() {
     let (client, server) = configs();
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let mut stream = TlsAcceptor::new(server).accept(socket).await.unwrap();
@@ -592,7 +592,7 @@ async fn blocked_tls_write_does_not_prevent_plaintext_read() {
 #[karmaio::test]
 async fn split_read_cancellation_returns_buffer_and_poisons_both_halves() {
     let (client, server) = configs();
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let _stream = TlsAcceptor::new(server).accept(socket).await.unwrap();
@@ -620,7 +620,7 @@ async fn split_read_cancellation_returns_buffer_and_poisons_both_halves() {
 #[karmaio::test]
 async fn split_write_cancellation_returns_buffer_and_poisons_both_halves() {
     let (client, server) = configs();
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let _stream = TlsAcceptor::new(server).accept(socket).await.unwrap();
@@ -651,7 +651,7 @@ async fn split_write_cancellation_returns_buffer_and_poisons_both_halves() {
 #[karmaio::test]
 async fn split_abandonment_preserves_an_existing_cancellation() {
     let (client, server) = configs();
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let _stream = TlsAcceptor::new(server).accept(socket).await.unwrap();
@@ -688,7 +688,7 @@ async fn split_abandonment_preserves_an_existing_cancellation() {
 async fn split_flush_and_shutdown_cancellation_poison_both_halves() {
     let (client, server) = configs();
 
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local({
         let server = Arc::clone(&server);
         async move {
@@ -718,7 +718,7 @@ async fn split_flush_and_shutdown_cancellation_poison_both_halves() {
     assert!(is_operation_canceled(result.as_ref().unwrap_err()), "{result:?}");
     server_task.abort();
 
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let _stream = TlsAcceptor::new(server).accept(socket).await.unwrap();
@@ -747,7 +747,7 @@ async fn split_flush_and_shutdown_cancellation_poison_both_halves() {
 async fn split_read_defers_key_update_response_to_writer() {
     let (client, server) = configs();
     let send_update = Rc::new(Cell::new(false));
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local({
         let send_update = Rc::clone(&send_update);
         async move {
@@ -800,7 +800,7 @@ async fn split_read_defers_key_update_response_to_writer() {
 async fn split_fatal_alert_is_deferred_and_original_error_is_sticky() {
     let (client, server) = configs();
     let send_invalid_record = Rc::new(Cell::new(false));
-    let (listener, address) = bind();
+    let (listener, address) = bind().await;
     let server_task = spawn_local({
         let send_invalid_record = Rc::clone(&send_invalid_record);
         async move {

@@ -103,13 +103,9 @@ async fn udp_recv_from_multi_preserves_empty_datagram() {
 
 #[karmaio::test]
 async fn udp_recv_from_managed_reports_truncation() {
-    let server = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind server");
+    let server = UdpSocket::bind("127.0.0.1:0").await.expect("bind server");
     let server_addr = server.local_addr().unwrap();
-    let client = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind client");
+    let client = UdpSocket::bind("127.0.0.1:0").await.expect("bind client");
 
     client.send_to(vec![3; 32], server_addr).await.0.expect("send_to");
     let datagram = server.recv_from_managed(4).await.expect("recv_from_managed");
@@ -120,13 +116,9 @@ async fn udp_recv_from_managed_reports_truncation() {
 
 #[karmaio::test(buffer_pool_buffer_len = 192)]
 async fn udp_recv_from_multi_reports_truncation() {
-    let server = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind server");
+    let server = UdpSocket::bind("127.0.0.1:0").await.expect("bind server");
     let server_addr = server.local_addr().unwrap();
-    let client = UdpSocket::bind("127.0.0.1:0".parse().unwrap())
-        .await
-        .expect("bind client");
+    let client = UdpSocket::bind("127.0.0.1:0").await.expect("bind client");
 
     client.send_to(vec![9; 512], server_addr).await.0.expect("send_to");
     let mut recv = server.recv_from_multi().expect("recv_from_multi");

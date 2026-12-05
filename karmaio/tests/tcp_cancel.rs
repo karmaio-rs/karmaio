@@ -9,15 +9,17 @@ use karmaio::net::tcp::{TcpListener, TcpStream};
 use karmaio::runtime::{CancellationSource, FutureExt, is_operation_canceled, spawn_local};
 use karmaio::time::{sleep, timeout};
 
-fn bind() -> (TcpListener, SocketAddr) {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+async fn bind() -> (TcpListener, SocketAddr) {
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
     (listener, addr)
 }
 
 #[karmaio::test]
 async fn cancel_before_submit_returns_buffer() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let _server = spawn_local(async move {
         let _ = listener.accept().await;
         sleep(Duration::from_secs(30)).await;
@@ -37,7 +39,7 @@ async fn cancel_before_submit_returns_buffer() {
 
 #[karmaio::test]
 async fn cancel_pending_read_on_silent_peer_returns_buffer() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let _server = spawn_local(async move {
         let _accepted = listener.accept().await.unwrap();
         sleep(Duration::from_secs(30)).await;
@@ -61,7 +63,7 @@ async fn cancel_pending_read_on_silent_peer_returns_buffer() {
 
 #[karmaio::test]
 async fn cancel_is_idempotent_and_sticky() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let _server = spawn_local(async move {
         let _accepted = listener.accept().await.unwrap();
         sleep(Duration::from_secs(30)).await;
@@ -90,7 +92,7 @@ async fn cancel_is_idempotent_and_sticky() {
 
 #[karmaio::test]
 async fn canceled_read_leaves_write_half_usable() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let server = spawn_local(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let (res, buf) = socket.read_exact(vec![0u8; 4]).await.into_parts();
@@ -120,7 +122,7 @@ async fn canceled_read_leaves_write_half_usable() {
 
 #[karmaio::test]
 async fn dropping_unwrapped_read_requests_cancel_and_leaves_write_half_usable() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let server = spawn_local(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let (res, buf) = socket.read_exact(vec![0u8; 4]).await.into_parts();
@@ -140,7 +142,7 @@ async fn dropping_unwrapped_read_requests_cancel_and_leaves_write_half_usable() 
 
 #[karmaio::test]
 async fn cancel_pending_write_on_silent_peer() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let _server = spawn_local(async move {
         let _accepted = listener.accept().await.unwrap();
         sleep(Duration::from_secs(30)).await;
@@ -170,7 +172,7 @@ async fn cancel_pending_write_on_silent_peer() {
 
 #[karmaio::test]
 async fn many_cancel_cycles_restore_capacity() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let _server = spawn_local(async move {
         let _accepted = listener.accept().await.unwrap();
         sleep(Duration::from_secs(60)).await;
@@ -192,7 +194,7 @@ async fn many_cancel_cycles_restore_capacity() {
 
 #[karmaio::test]
 async fn one_source_cancels_read_and_write() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let _server = spawn_local(async move {
         let _accepted = listener.accept().await.unwrap();
         sleep(Duration::from_secs(30)).await;
@@ -227,7 +229,7 @@ async fn one_source_cancels_read_and_write() {
 
 #[karmaio::test]
 async fn nested_tokens_either_source_cancels() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let _server = spawn_local(async move {
         let _accepted = listener.accept().await.unwrap();
         sleep(Duration::from_secs(30)).await;
@@ -254,7 +256,7 @@ async fn nested_tokens_either_source_cancels() {
 
 #[karmaio::test]
 async fn write_all_propagates_cancellation() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let _server = spawn_local(async move {
         let _accepted = listener.accept().await.unwrap();
         sleep(Duration::from_secs(30)).await;

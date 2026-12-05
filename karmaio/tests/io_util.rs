@@ -151,7 +151,7 @@ async fn copy_bidirectional_proxies_tcp_with_half_close() {
     let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
 
     // The upstream server uppercases everything it receives until EOF.
-    let upstream = TcpListener::bind(any).unwrap();
+    let upstream = TcpListener::bind(any).await.unwrap();
     let upstream_addr = upstream.local_addr().unwrap();
     let server = spawn_local(async move {
         let (mut socket, _) = upstream.accept().await.unwrap();
@@ -161,7 +161,7 @@ async fn copy_bidirectional_proxies_tcp_with_half_close() {
         result.unwrap();
     });
 
-    let proxy = TcpListener::bind(any).unwrap();
+    let proxy = TcpListener::bind(any).await.unwrap();
     let proxy_addr = proxy.local_addr().unwrap();
     let relay = spawn_local(async move {
         let (inbound, _) = proxy.accept().await.unwrap();

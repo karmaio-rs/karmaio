@@ -9,6 +9,7 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 
 ### Added
 
+- `net::lookup_host` and the `net::ToSocketAddrs` trait resolve host names without blocking the runtime thread: with `GetAddrInfoExW` on Windows, and on the blocking pool elsewhere.
 - `io::framed::Decoder` and `io::framed::Encoder` (with `bytes`).
 - `io::framed::LengthDelimitedCodec`, `LinesCodec` and `BytesCodec`.
 - `io::framed::FramedRead`, `FramedWrite` and `Framed` (with `bytes`): framed adapters on completion I/O.
@@ -29,6 +30,7 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 - `Lines` and `Delimited` keep a partial line across dropped `next()` calls and errors.
 - Integer read and write helpers (`read_u32`, `write_u16_le`, ...) no longer allocate.
 - **Breaking:** See [Migrating from 0.1](#migrating-from-01) for the API changes below.
+  - `TcpStream::connect`, `TcpListener::bind`, `UdpSocket::bind` and `UdpSocket::connect` accept any `net::ToSocketAddrs`, including host names, and try each address it resolves to. `TcpListener::bind` is now `async`.
   - `BufReader<R>` and `BufWriter<W>` require `R: AsyncRead + 'static` and `W: AsyncWrite + 'static` to be used.
   - `BufReader::into_inner` and `BufWriter::into_inner` are replaced by `into_parts`, which also returns the unread or unwritten bytes.
   - `get_ref` and `get_mut` on `BufReader` and `BufWriter` return `Option`, `None` while an operation is in flight.
@@ -68,6 +70,8 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 | `let n = w.write_all(buf).await.0?;` | `w.write_all(buf).await.0?;` (the count is always the buffer's length); match `WriteZero` instead of `UnexpectedEof` |
 | `bufs.slice(n)` as a read target | `bufs.slice_mut(n)` |
 | `impl IoVectoredBufMut` with `SetLen::set_len` | implement `set_region_init(index, len)` and `set_init(len)` |
+| `TcpListener::bind(addr)?` | `TcpListener::bind(addr).await?` |
+| `UdpSocket::bind("127.0.0.1:0".parse()?)` | `UdpSocket::bind("127.0.0.1:0")`, or name the parsed type: `parse::<SocketAddr>()` |
 
 ## [0.1.1] - 2026-11-30
 

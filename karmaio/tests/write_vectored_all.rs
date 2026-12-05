@@ -9,15 +9,17 @@ use karmaio::net::tcp::{TcpListener, TcpStream};
 use karmaio::runtime::{CancellationSource, FutureExt, is_operation_canceled, spawn_local};
 use karmaio::time::sleep;
 
-fn bind() -> (TcpListener, SocketAddr) {
-    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap()).unwrap();
+async fn bind() -> (TcpListener, SocketAddr) {
+    let listener = TcpListener::bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
     (listener, addr)
 }
 
 #[karmaio::test]
 async fn tcp_write_vectored_all_delivers_every_component() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let server = spawn_local(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let (res, buf) = socket.read_exact(vec![0u8; 11]).await.into_parts();
@@ -36,7 +38,7 @@ async fn tcp_write_vectored_all_delivers_every_component() {
 
 #[karmaio::test]
 async fn tcp_write_vectored_all_cancels_on_silent_peer() {
-    let (listener, addr) = bind();
+    let (listener, addr) = bind().await;
     let _server = spawn_local(async move {
         let _accepted = listener.accept().await.unwrap();
         sleep(Duration::from_secs(30)).await;

@@ -50,7 +50,7 @@ async fn main() -> io::Result<()> {
     config.alpn_protocols = vec![b"vakya/1".to_vec()];
     let acceptor = TlsAcceptor::new(Arc::new(config));
 
-    let listener = TcpListener::bind(address)?;
+    let listener = TcpListener::bind(address).await?;
     println!("listening on {address}");
     loop {
         let (transport, peer) = listener.accept().await?;

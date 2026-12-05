@@ -5,7 +5,7 @@ use crate::{
     io::AsyncReadAt,
 };
 
-const READ_TO_END_CHUNK_SIZE: usize = 8192;
+pub(super) const READ_TO_END_CHUNK_SIZE: usize = 8192;
 
 /// Convenience methods for positional readers.
 #[allow(async_fn_in_trait)]
@@ -140,7 +140,11 @@ fn checked_offset(pos: u64, offset: usize) -> io::Result<u64> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "file offset overflow"))
 }
 
-fn string_from_bytes(result: io::Result<usize>, bytes: Vec<u8>, original_len: usize) -> BufResult<usize, String> {
+pub(super) fn string_from_bytes(
+    result: io::Result<usize>,
+    bytes: Vec<u8>,
+    original_len: usize,
+) -> BufResult<usize, String> {
     match String::from_utf8(bytes) {
         Ok(string) => BufResult(result, string),
         Err(error) => {

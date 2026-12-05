@@ -1,6 +1,9 @@
+use std::io;
+
+use super::async_read_at_ext::{READ_TO_END_CHUNK_SIZE, string_from_bytes};
 use crate::{
     buf::{BufResult, IntoInner, IoBufMut, IoBufMutExt, Slice},
-    io::AsyncRead,
+    io::{AsyncRead, Take},
 };
 
 // Generates both big-endian and little-endian async reader methods for the given types.`
@@ -44,6 +47,54 @@ pub trait AsyncReadExt: AsyncRead {
     /// This is equivalent to reading into a slice spanning the initialized
     /// length through capacity and then restoring the full buffer.
     async fn append<B: IoBufMut + 'static>(&mut self, buf: B) -> BufResult<usize, B>;
+
+    /// Reads all bytes until EOF, appending them to `buf`.
+    ///
+    /// On success, the returned count is the number of bytes appended. On
+    /// error, `buf` keeps every byte read before the failure. Ordinary
+    /// `Interrupted` errors are retried.
+    async fn read_to_end(&mut self, mut buf: Vec<u8>) -> BufResult<usize, Vec<u8>> {
+        let mut read = 0usize;
+
+        loop {
+            if buf.len() == buf.capacity() {
+                buf.reserve(READ_TO_END_CHUNK_SIZE);
+            }
+
+            let (result, tail) = self.read(buf.uninit()).await.into_parts();
+            buf = tail.into_inner();
+
+            match result {
+                Ok(0) => return BufResult(Ok(read), buf),
+                Ok(bytes) => read += bytes,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return BufResult(Err(error), buf),
+            }
+        }
+    }
+
+    /// Reads all bytes until EOF, appending them to `buf` as UTF-8.
+    ///
+    /// If the appended bytes are not valid UTF-8, an
+    /// [`io::ErrorKind::InvalidData`] error is returned and `buf` is restored
+    /// to its original contents.
+    async fn read_to_string(&mut self, buf: String) -> BufResult<usize, String> {
+        let original_len = buf.len();
+        let (result, bytes) = self.read_to_end(buf.into_bytes()).await.into_parts();
+        string_from_bytes(result, bytes, original_len)
+    }
+
+    /// Creates an adapter that reads at most `limit` bytes from this reader.
+    ///
+    /// After `limit` bytes the adapter reports EOF, even if the underlying
+    /// reader has more data.
+    #[inline]
+    fn take(self, limit: u64) -> Take<Self>
+    where
+        Self: Sized,
+    {
+        Take::new(self, limit)
+    }
 
     reader_trait_impl! {
         u8   => read_u8,   read_u8_le,

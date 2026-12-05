@@ -102,3 +102,8 @@ required-features = ["macros", "net", "tls"]
 name = "tls_server"
 path = "tls_server.rs"
 required-features = ["macros", "net", "tls"]
+
+[[example]]
+name = "copy_stdio"
+path = "copy_stdio.rs"
+required-features = ["macros"]

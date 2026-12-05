@@ -16,6 +16,7 @@ mod read;
 mod sink;
 mod split;
 mod stream;
+mod util;
 mod write;
 
 #[cfg(all(target_os = "linux", feature = "net"))]
@@ -27,4 +28,8 @@ pub use read::{
 pub use sink::{Sink, SinkExt};
 pub use split::{IntoOwnedSplit, ReuniteError, ReuniteErrorKind, ReuniteOwned};
 pub use stream::{Stream, StreamExt};
+pub use util::{
+    Empty, Repeat, Stderr, Stdin, Stdout, Take, copy, copy_bidirectional, copy_bidirectional_with_sizes, empty, repeat,
+    stderr, stdin, stdout,
+};
 pub use write::{AsyncWrite, AsyncWriteAt, AsyncWriteAtExt, AsyncWriteExt, BufWriter};

@@ -5,25 +5,21 @@ use crate::{
     io::AsyncWrite,
 };
 
-// Generates both big-endian and little-endian async reader methods for the given types.`
+// Generates both big-endian and little-endian async writer methods for the given types.
 macro_rules! writer_trait_impl {
     // One line per type: Type => be_method_name, le_method_name
     ($($t:ty => $be:ident, $le:ident),* $(,)?) => {
         $(
-            /// Writes a value encoded in big-endian byte order.
-            async fn $be(&mut self) -> std::io::Result<usize> {
-                let buf = Box::new([0; std::mem::size_of::<$t>()]);
-
-                let (res, _) = self.write_all(buf).await.into_parts();
-                res
+            /// Writes `value` encoded in big-endian byte order.
+            async fn $be(&mut self, value: $t) -> std::io::Result<()> {
+                let (res, _) = self.write_all(Box::new(value.to_be_bytes())).await.into_parts();
+                res.map(drop)
             }
 
-            /// Writes a value encoded in little-endian byte order.
-            async fn $le(&mut self) -> std::io::Result<usize> {
-                let buf = Box::new([0; std::mem::size_of::<$t>()]);
-
-                let (res, _) = self.write_all(buf).await.into_parts();
-                res
+            /// Writes `value` encoded in little-endian byte order.
+            async fn $le(&mut self, value: $t) -> std::io::Result<()> {
+                let (res, _) = self.write_all(Box::new(value.to_le_bytes())).await.into_parts();
+                res.map(drop)
             }
         )*
     };
@@ -246,6 +242,19 @@ mod tests {
         async fn shutdown(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn integer_writers_encode_the_given_value() {
+        let mut out = Vec::new();
+        run_ready(out.write_u16(0x0102)).unwrap();
+        run_ready(out.write_u32_le(0x0304_0506)).unwrap();
+        run_ready(out.write_i8(-1)).unwrap();
+        run_ready(out.write_f64(1.5)).unwrap();
+
+        let mut expected = vec![0x01, 0x02, 0x06, 0x05, 0x04, 0x03, 0xff];
+        expected.extend_from_slice(&1.5f64.to_be_bytes());
+        assert_eq!(out, expected);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::io;
 use super::async_read_at_ext::{READ_TO_END_CHUNK_SIZE, string_from_bytes};
 use crate::{
     buf::{BufResult, IntoInner, IoBufMut, IoBufMutExt, Slice},
-    io::{AsyncRead, Take},
+    io::{AsyncRead, Chain, Take},
 };
 
 // Generates both big-endian and little-endian async reader methods for the given types.`
@@ -94,6 +94,15 @@ pub trait AsyncReadExt: AsyncRead {
         Self: Sized,
     {
         Take::new(self, limit)
+    }
+
+    /// Creates an adapter that reads this reader to EOF, then `next`.
+    #[inline]
+    fn chain<R: AsyncRead>(self, next: R) -> Chain<Self, R>
+    where
+        Self: Sized,
+    {
+        Chain::new(self, next)
     }
 
     reader_trait_impl! {

@@ -23,13 +23,14 @@ mod write;
 #[cfg_attr(docsrs, doc(cfg(all(target_os = "linux", feature = "net"))))]
 pub use read::ManagedReader;
 pub use read::{
-    AsyncBufRead, AsyncRead, AsyncReadAt, AsyncReadAtExt, AsyncReadExt, AsyncReadManaged, AsyncReadMulti, BufReader,
+    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadAt, AsyncReadAtExt, AsyncReadExt, AsyncReadManaged,
+    AsyncReadMulti, BufReader,
 };
 pub use sink::{Sink, SinkExt};
 pub use split::{IntoOwnedSplit, ReuniteError, ReuniteErrorKind, ReuniteOwned};
 pub use stream::{Stream, StreamExt};
 pub use util::{
-    Empty, Repeat, Stderr, Stdin, Stdout, Take, copy, copy_bidirectional, copy_bidirectional_with_sizes, empty, repeat,
-    stderr, stdin, stdout,
+    Chain, Delimited, Empty, Lines, Repeat, Stderr, Stdin, Stdout, Take, copy, copy_bidirectional,
+    copy_bidirectional_with_sizes, empty, repeat, stderr, stdin, stdout,
 };
 pub use write::{AsyncWrite, AsyncWriteAt, AsyncWriteAtExt, AsyncWriteExt, BufWriter};

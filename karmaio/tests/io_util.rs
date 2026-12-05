@@ -6,8 +6,8 @@ use std::io;
 
 use karmaio::buf::{BufResult, IoBuf};
 use karmaio::io::{
-    AsyncBufRead, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, copy, copy_bidirectional, empty,
-    repeat, stderr, stdout,
+    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, Stream, copy,
+    copy_bidirectional, empty, repeat, stderr, stdout,
 };
 
 #[karmaio::test]
@@ -45,6 +45,52 @@ async fn take_limits_reads_and_buffered_reads() {
     assert_eq!(buffered.fill_buf().await.unwrap(), b"d");
     assert_eq!(buffered.limit(), 1);
     assert_eq!(buffered.into_inner().buffer(), b"def");
+}
+
+#[karmaio::test]
+async fn chain_reads_both_readers_in_order() {
+    let mut chained = b"ab".as_slice().chain(b"cd".as_slice());
+    let (result, _) = chained.read(Vec::new()).await.into_parts();
+    assert_eq!(result.unwrap(), 0, "an empty buffer does not end the first reader");
+
+    let (result, bytes) = chained.read_to_end(Vec::new()).await.into_parts();
+    assert_eq!(result.unwrap(), 4);
+    assert_eq!(bytes, b"abcd");
+
+    // Buffered reads cross from one reader to the other.
+    let reader = BufReader::new(b"one\ntw".as_slice()).chain(BufReader::new(b"o\nthree".as_slice()));
+    let lines = collect_ok(reader.lines()).await;
+    assert_eq!(lines, ["one", "two", "three"]);
+}
+
+#[karmaio::test]
+async fn read_until_and_read_line_stop_at_the_delimiter() {
+    let mut reader = BufReader::with_capacity(2, b"key=value;rest".as_slice());
+    let (result, segment) = reader.read_until(b';', Vec::new()).await.into_parts();
+    assert_eq!(result.unwrap(), 10);
+    assert_eq!(segment, b"key=value;");
+    let (result, rest) = reader.read_until(b';', Vec::new()).await.into_parts();
+    assert_eq!(result.unwrap(), 4);
+    assert_eq!(rest, b"rest");
+
+    let mut reader = BufReader::new(b"first\nbad \xff\n".as_slice());
+    let (result, line) = reader.read_line(String::from("> ")).await.into_parts();
+    assert_eq!(result.unwrap(), 6);
+    assert_eq!(line, "> first\n");
+    let (result, line) = reader.read_line(String::from("kept")).await.into_parts();
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    assert_eq!(line, "kept");
+    let (result, _) = reader.read_line(String::new()).await.into_parts();
+    assert_eq!(result.unwrap(), 0, "the invalid line was consumed");
+}
+
+#[karmaio::test]
+async fn lines_and_delimited_strip_terminators() {
+    let lines = collect_ok(BufReader::new(b"a\r\nb\n\nc".as_slice()).lines()).await;
+    assert_eq!(lines, ["a", "b", "", "c"]);
+
+    let segments = collect_ok(BufReader::new(b"x\0yz\0".as_slice()).delimited(0)).await;
+    assert_eq!(segments, [b"x".to_vec(), b"yz".to_vec()]);
 }
 
 #[karmaio::test]
@@ -139,6 +185,14 @@ async fn stdout_and_stderr_accept_writes_and_flush() {
     let (result, _) = err.write_all(b"karmaio stderr\n".to_vec()).await.into_parts();
     assert_eq!(result.unwrap(), 15);
     err.shutdown().await.unwrap();
+}
+
+async fn collect_ok<T>(mut stream: impl Stream<Item = io::Result<T>>) -> Vec<T> {
+    let mut items = Vec::new();
+    while let Some(item) = stream.next().await {
+        items.push(item.unwrap());
+    }
+    items
 }
 
 #[derive(Default)]

@@ -43,6 +43,12 @@ pub mod __private {
     pub use crate::macros::support::*;
 }
 
+// The driver implements the operations for every I/O feature (`fs`, `net`, `process`), so builds without all of them
+// leave some of it unused. Builds with all of them still report dead code here.
+#[cfg_attr(
+    not(all(feature = "fs", feature = "net", feature = "process")),
+    allow(dead_code, unused_imports, unused_macros)
+)]
 pub(crate) mod driver;
 pub(crate) mod slab;
 pub(crate) mod task;

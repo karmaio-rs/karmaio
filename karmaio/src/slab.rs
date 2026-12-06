@@ -235,7 +235,7 @@ impl<T> Slab<T> {
     }
 
     /// Return `true` if a value is associated with `key`.
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    #[cfg(any(test, all(unix, feature = "signal")))]
     #[inline]
     pub(crate) fn contains(&self, key: usize) -> bool {
         matches!(self.entries.get(key), Some(&Entry::Occupied(_)))

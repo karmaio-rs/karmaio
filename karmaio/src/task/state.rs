@@ -361,7 +361,7 @@ impl State {
     /// Returns `Ok` if the bit is set, `Err` otherwise. This operation fails if
     /// the task has completed.
     pub(super) fn set_join_waker(&self) -> Result<Snapshot, Snapshot> {
-        let res = self.0.fetch_update(AcqRel, Acquire, |curr| {
+        let res = self.0.try_update(AcqRel, Acquire, |curr| {
             let state = Snapshot(curr);
 
             assert!(state.is_join_interested());
@@ -388,7 +388,7 @@ impl State {
     /// Returns `Ok` has been unset, `Err` otherwise. This operation fails if
     /// the task has completed.
     pub(super) fn unset_waker(&self) -> Result<Snapshot, Snapshot> {
-        let res = self.0.fetch_update(AcqRel, Acquire, |curr| {
+        let res = self.0.try_update(AcqRel, Acquire, |curr| {
             let state = Snapshot(curr);
 
             assert!(state.is_join_interested());

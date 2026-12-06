@@ -14,7 +14,9 @@ mod io_buf_mut_ext;
 mod io_vec_buf;
 mod io_vec_buf_iter;
 mod io_vec_buf_mut;
+// Only `net` operations use the provided buffer pool. Builds with every I/O feature still report dead code here.
 #[cfg(target_os = "linux")]
+#[cfg_attr(not(all(feature = "fs", feature = "net", feature = "process")), allow(dead_code))]
 mod pool;
 mod slice;
 mod uninit_slice;

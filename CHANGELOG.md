@@ -7,38 +7,45 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
+0.2.0 reworks buffered and framed I/O and tidies the public API, so it contains breaking changes. See [Migrating from 0.1](#migrating-from-01).
+
 ### Added
 
-- `net::lookup_host` and the `net::ToSocketAddrs` trait resolve host names without blocking the runtime thread: with `GetAddrInfoExW` on Windows, and on the blocking pool elsewhere.
-- `io::framed::Decoder` and `io::framed::Encoder` (with `bytes`).
-- `io::framed::LengthDelimitedCodec`, `LinesCodec` and `BytesCodec`.
-- `io::framed::FramedRead`, `FramedWrite` and `Framed` (with `bytes`): framed adapters on completion I/O.
-- `Sink::feed` queues an item without flushing, so callers can queue many items and flush once.
-- `runtime::JoinSet`, `AbortHandle`, `AbortOnDropHandle`, `Id`, `task_id`, `try_task_id` and `yield_now`.
-- `runtime::TaskTracker` (with `sync`) for graceful shutdown.
+- `sync` feature: `karmaio::sync` with mutexes, read-write locks, semaphores, notifications, barriers, once cells and `mpsc`, `oneshot`, `broadcast` and `watch` channels, each in a thread-safe `shared` and a single-threaded `local` flavour. Errors are in `sync::error`.
+- `stream` feature: `karmaio::stream` with stream constructors, combinators (`map`, `filter`, `chain`, `zip`, `flatten`, `chunks`, `buffered`, `merge`, `timeout`, `throttle`, ...) and `TryStream`. `io::StreamReader` turns a stream of buffers into an `AsyncRead`.
+- `net::lookup_host` and `net::ToSocketAddrs` resolve host names without blocking the runtime thread: with `GetAddrInfoExW` on Windows, and on the blocking pool elsewhere.
+- `io::framed` (with `bytes`): the `Decoder` and `Encoder` traits, `LengthDelimitedCodec`, `LinesCodec` and `BytesCodec`, and the `FramedRead`, `FramedWrite` and `Framed` adapters.
+- `Sink::feed` queues an item without flushing.
+- I/O utilities: `read_to_end`, `read_to_string`, `read_until`, `read_line`, `lines`, `delimited`, `take`, `chain`, `copy`, `copy_bidirectional`, `empty`, `repeat`, and `stdin`, `stdout` and `stderr`.
+- Tasks: `JoinSet`, `AbortHandle`, `AbortOnDropHandle`, `Id`, `task_id`, `try_task_id` and `yield_now`, plus `TaskTracker` (with `sync`) for graceful shutdown.
+- Cooperative scheduling: every task gets a budget per poll, and `runtime::coop::{unconstrained, cooperative, consume_budget}` control it.
 - `join!`, `try_join!` and `select!` (with `macros`).
-- `WithCancellation::fail_fast`: complete with `OperationCanceled` as soon as the token is cancelled.
-- `BufReader` and `BufWriter`: `into_parts`, `try_into_parts` and `is_reading`/`is_writing`, plus `Debug` impls.
+- `WithCancellation::fail_fast` completes with `OperationCanceled` as soon as the token is cancelled.
+- `BufReader` and `BufWriter` gain `into_parts`, `try_into_parts` and `is_reading`/`is_writing`.
 - `buf::VectoredSliceMut`, returned by `IoVectoredBufMut::slice_mut`, to continue a vectored read part-way.
 
 ### Changed
 
-- `SinkExt::send_all` feeds every item and flushes once, instead of sending each item.
-- `JoinError` carries the task `Id`, and `JoinHandle` polls count against the coop budget.
-- `BufReader` and `BufWriter` keep their refill or write-out inside the adapter: dropping a `read`, `fill_buf`, `write`, `flush` or `shutdown` future part-way leaves the work for the next call instead of losing it.
+- Dropping a `read`, `fill_buf`, `write`, `flush` or `shutdown` future on a `BufReader` or `BufWriter` part-way no longer loses work: the next call picks it up. `Lines`, `Delimited` and the framed adapters behave the same.
 - `BufWriter` buffers vectored writes instead of flushing before each one.
-- `Lines` and `Delimited` keep a partial line across dropped `next()` calls and errors.
-- Integer read and write helpers (`read_u32`, `write_u16_le`, ...) no longer allocate.
-- **Breaking:** See [Migrating from 0.1](#migrating-from-01) for the API changes below.
-  - `TcpStream::connect`, `TcpListener::bind`, `UdpSocket::bind` and `UdpSocket::connect` accept any `net::ToSocketAddrs`, including host names, and try each address it resolves to. `TcpListener::bind` is now `async`.
-  - `BufReader<R>` and `BufWriter<W>` require `R: AsyncRead + 'static` and `W: AsyncWrite + 'static` to be used.
-  - `BufReader::into_inner` and `BufWriter::into_inner` are replaced by `into_parts`, which also returns the unread or unwritten bytes.
-  - `get_ref` and `get_mut` on `BufReader` and `BufWriter` return `Option`, `None` while an operation is in flight.
-  - `AsyncBufReadExt::read_until` and `read_line` borrow the caller's buffer and return `io::Result<usize>`.
-  - `AsyncWriteExt::write_all` returns `BufResult<(), B>`.
-  - `IoVectoredBufMut` no longer has a `SetLen` supertrait: implementors provide `set_region_init` and `set_init`. `slice_mut` returns `VectoredSliceMut`.
-  - `VectoredSlice` (from `IoVectoredBuf::slice`) is write-only.
-  - `BufWriter::with_capacity` and `BufReader::with_capacity` panic on a zero capacity.
+- `SinkExt::send_all` feeds every item and flushes once.
+- `JoinError` carries the task `Id`, and `JoinHandle` polls count against the coop budget.
+- `CancellationToken::cancelled` returns `runtime::Cancelled`.
+- `#![warn(missing_docs)]` is on, and the `buf`, `fs` and `net` modules are documented.
+- **Breaking:** `TcpStream::connect`, `TcpListener::bind`, `UdpSocket::bind` and `UdpSocket::connect` accept any `net::ToSocketAddrs`, including host names, and try each address in turn. `TcpListener::bind` is now `async`.
+- **Breaking:** The `tls` feature no longer selects a cryptographic provider or enables TLS 1.2, and `tls-rustls`, `tls-ring` and `tls-aws-lc-rs` are removed. Build Rustls configurations with `builder_with_provider` and a provider you depend on yourself, such as `rustls-graviola` or `rustls` with `aws-lc-rs`. Add `tls12` for TLS 1.2. `full` includes both. Rustls 0.23.48 deprecates its `ring` provider, which has no post-quantum key exchange.
+- **Breaking:** `BufReader<R>` and `BufWriter<W>` require `R: AsyncRead + 'static` and `W: AsyncWrite + 'static`.
+- **Breaking:** `BufReader::into_inner` and `BufWriter::into_inner` are replaced by `into_parts`, which also returns the unread or unwritten bytes. `get_ref` and `get_mut` return `Option`, `None` while an operation is in flight.
+- **Breaking:** `AsyncBufReadExt::read_until` and `read_line` borrow the caller's buffer and return `io::Result<usize>`.
+- **Breaking:** `AsyncWriteExt::write_all` and `fs::write` return `BufResult<(), B>`, and `fs::write` needs an owned buffer.
+- **Breaking:** `write_u8` through `write_f64_le` take the value to write and return `io::Result<()>`. They used to write zeros.
+- **Breaking:** `IoVectoredBufMut` no longer has a `SetLen` supertrait: implementors provide `set_region_init` and `set_init`. `slice_mut` returns `VectoredSliceMut`, and `VectoredSlice` is write-only.
+- **Breaking:** `BufWriter::with_capacity` and `BufReader::with_capacity` panic on a zero capacity.
+- **Breaking:** `Stream`, `Sink` and their extension traits live in `karmaio::stream` rather than `karmaio::io`, and `runtime::StreamExt` is gone.
+- **Breaking:** `Command::stdin`, `stdout` and `stderr` take `std::process::Stdio`, and `process::command::StdioConfig` is removed.
+- **Breaking:** The `builder`, `process::{child, command, stdio}` and `tls::{client, server}` modules, `runtime::local`, `runtime::blocking`, `BlockingPool`, `BlockingPoolHandle` and `scoped_thread_local!` are no longer public. Use the flat paths, such as `karmaio::RuntimeBuilder`, and `spawn_blocking`.
 
 ### Fixed
 
@@ -53,8 +60,9 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 
 ### Removed
 
-- **Breaking:** The `Framer`-based framed adapters (`Framed`, `FramedRead`, `FramedWrite`, `Framer`, `Decoder`, `Encoder`, and the provided framers and codecs). They are replaced by the `io::framed` module.
+- **Breaking:** The `Framer`-based framed adapters (`Framed`, `FramedRead`, `FramedWrite`, `Framer`, `Decoder`, `Encoder`, and the provided framers and codecs). They are replaced by `io::framed`.
 - **Breaking:** `BufReader`'s `AsyncWrite` passthrough and `BufWriter`'s `AsyncRead`/`AsyncBufRead` passthroughs. Split a duplex stream with `into_split()` and buffer each half.
+- **Breaking:** The `sync::{local, shared}::{mpsc, oneshot, broadcast, watch}::error` modules. Import errors from `karmaio::sync::error`.
 
 ### Migrating from 0.1
 
@@ -68,8 +76,12 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 | `let (res, line) = r.read_line(String::new()).await.into_parts();` | `let mut line = String::new(); let n = r.read_line(&mut line).await?;` |
 | `let (res, buf) = r.read_until(b';', Vec::new()).await.into_parts();` | `let mut buf = Vec::new(); let n = r.read_until(b';', &mut buf).await?;` |
 | `let n = w.write_all(buf).await.0?;` | `w.write_all(buf).await.0?;` (the count is always the buffer's length); match `WriteZero` instead of `UnexpectedEof` |
+| `w.write_u32().await` | `w.write_u32(value).await?` |
 | `bufs.slice(n)` as a read target | `bufs.slice_mut(n)` |
 | `impl IoVectoredBufMut` with `SetLen::set_len` | implement `set_region_init(index, len)` and `set_init(len)` |
+| `use karmaio::io::{Stream, StreamExt, Sink, SinkExt}` | `use karmaio::stream::{Stream, StreamExt, Sink, SinkExt}` |
+| `features = ["tls"]` (selected `ring` and TLS 1.2) | `features = ["tls", "tls12"]`, plus a provider crate in your own `Cargo.toml`, passed with `builder_with_provider` |
+| `features = ["tls-ring"]` or `["tls-aws-lc-rs"]` | `features = ["tls"]`, and enable the provider on your own `rustls` or `aws-lc-rs` dependency |
 | `TcpListener::bind(addr)?` | `TcpListener::bind(addr).await?` |
 | `UdpSocket::bind("127.0.0.1:0".parse()?)` | `UdpSocket::bind("127.0.0.1:0")`, or name the parsed type: `parse::<SocketAddr>()` |
 
@@ -134,7 +146,8 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 - Feature-gated filesystem, networking, process, signal, and attribute-macro APIs.
 - Linux io_uring managed-buffer and multishot accept/receive APIs.
 
-[Unreleased]: https://github.com/karmaio-rs/karmaio/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/karmaio-rs/karmaio/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.2.0
 [0.1.1]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.1.1
 [0.1.0-alpha.1]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.1.0-alpha.1
 [0.1.0-alpha.2]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.1.0-alpha.2

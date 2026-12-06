@@ -1,9 +1,17 @@
 //! Completion-native TLS streams backed by Rustls.
 //!
-//! Enable the `tls` convenience feature, or select `tls-ring` or
-//! `tls-aws-lc-rs` explicitly. TLS does not establish a network connection or
-//! choose certificate roots; callers provide both a transport and a configured
-//! Rustls client or server configuration.
+//! Enable the `tls` feature, and `tls12` as well if TLS 1.2 is needed. TLS does
+//! not establish a network connection or choose certificate roots; callers
+//! provide both a transport and a configured Rustls client or server
+//! configuration.
+//!
+//! karmaio does not select a cryptographic provider and never installs a
+//! process-wide default. Build the configuration with
+//! [`ClientConfig::builder_with_provider`](rustls::ClientConfig::builder_with_provider)
+//! or [`ServerConfig::builder_with_provider`](rustls::ServerConfig::builder_with_provider)
+//! and a provider from a crate such as `rustls-graviola` or `rustls` with its
+//! `aws-lc-rs` or `ring` feature. Note that the `builder` methods that take no
+//! provider panic unless a default has been installed.
 //!
 //! Each stream owns one bidirectional Rustls connection. When the transport
 //! implements [`IntoOwnedSplit`](crate::io::IntoOwnedSplit), the TLS stream can

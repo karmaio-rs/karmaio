@@ -40,7 +40,7 @@ async fn main() -> io::Result<()> {
     roots
         .add(CertificateDer::from(std::fs::read(ca_path)?))
         .map_err(|error| invalid_input(format!("invalid CA certificate: {error}")))?;
-    let provider = Arc::new(karmaio::tls::rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls_graviola::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|error| invalid_input(error.to_string()))?

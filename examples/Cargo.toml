@@ -15,10 +15,12 @@ process = ["karmaio/process"]
 signal = ["karmaio/signal"]
 bytes = ["karmaio/bytes"]
 memmap2 =["karmaio/memmap2"]
-tls = ["karmaio/tls"]
+tls = ["karmaio/tls", "karmaio/tls12", "dep:rustls-graviola"]
 
 [dependencies]
 karmaio = { path = "../karmaio", default-features = false }
+# The TLS examples use graviola, which supports x86_64 and aarch64. Any Rustls crypto provider works.
+rustls-graviola = { version = "0.4", optional = true }
 
 [[example]]
 name = "hello_world"

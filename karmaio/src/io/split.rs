@@ -125,7 +125,7 @@ impl<R, W> ReuniteError<R, W> {
         (self.read, self.write)
     }
 
-    #[cfg(feature = "tls-rustls")]
+    #[cfg(feature = "tls")]
     pub(crate) fn map_halves<R2, W2>(
         self,
         map_read: impl FnOnce(R) -> R2,

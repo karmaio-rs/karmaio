@@ -1,4 +1,4 @@
-#![cfg(feature = "tls-ring")]
+#![cfg(all(feature = "tls", any(target_arch = "x86_64", target_arch = "aarch64")))]
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -27,7 +27,7 @@ const LOCALHOST_DER: &[u8] = include_bytes!("fixtures/tls/localhost.der");
 const LOCALHOST_KEY_DER: &[u8] = include_bytes!("fixtures/tls/localhost-key.der");
 
 fn provider() -> Arc<karmaio::tls::rustls::crypto::CryptoProvider> {
-    Arc::new(karmaio::tls::rustls::crypto::ring::default_provider())
+    Arc::new(rustls_graviola::default_provider())
 }
 
 fn configs() -> (Arc<ClientConfig>, Arc<ServerConfig>) {

@@ -1,4 +1,9 @@
-#![cfg(all(feature = "macros", feature = "net", feature = "tls-ring"))]
+#![cfg(all(
+    feature = "macros",
+    feature = "net",
+    feature = "tls",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 
 use std::cell::Cell;
 use std::future::{Future, poll_fn};
@@ -174,7 +179,7 @@ async fn bind() -> (TcpListener, SocketAddr) {
 }
 
 fn configs() -> (Arc<ClientConfig>, Arc<ServerConfig>) {
-    let provider = || Arc::new(karmaio::tls::rustls::crypto::ring::default_provider());
+    let provider = || Arc::new(rustls_graviola::default_provider());
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(CA_DER.to_vec())).unwrap();
     let client = ClientConfig::builder_with_provider(provider())

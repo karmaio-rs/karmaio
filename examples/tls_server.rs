@@ -40,7 +40,7 @@ async fn main() -> io::Result<()> {
 
     let certificate = CertificateDer::from(std::fs::read(certificate_path)?);
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(std::fs::read(key_path)?));
-    let provider = Arc::new(karmaio::tls::rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls_graviola::default_provider());
     let mut config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|error| invalid_input(error.to_string()))?

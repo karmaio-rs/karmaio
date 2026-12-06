@@ -322,7 +322,7 @@ impl<T: fmt::Debug> fmt::Debug for Inner<T> {
     }
 }
 
-pub use crate::sync::error::watch as error;
+pub(crate) use crate::sync::error::watch as error;
 
 mod big_notify {
     use super::super::Notified;
@@ -925,7 +925,7 @@ async fn changed_impl<T>(shared: &Inner<T>, version: &mut Version) -> Result<(),
 // Yields each value the receiver has not seen yet, and ends once the sender
 // is gone. A receiver starts with the current value marked seen, so call
 // `mark_changed` first to yield it too.
-impl<T: Clone> crate::io::Stream for Receiver<T> {
+impl<T: Clone> crate::stream::Stream for Receiver<T> {
     type Item = T;
 
     async fn next(&mut self) -> Option<T> {

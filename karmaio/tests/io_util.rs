@@ -6,9 +6,10 @@ use std::io;
 
 use karmaio::buf::{BufResult, IoBuf};
 use karmaio::io::{
-    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, Stream, copy,
+    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, copy,
     copy_bidirectional, empty, repeat, stderr, stdout,
 };
+use karmaio::stream::Stream;
 
 #[karmaio::test]
 async fn read_to_end_appends_until_eof() {

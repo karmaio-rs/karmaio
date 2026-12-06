@@ -66,7 +66,7 @@ impl<T> fmt::Debug for UnboundedSender<T> {
 ///
 /// Instances are created by the [`unbounded_channel`] function.
 ///
-/// The receiver implements [`Stream`](crate::io::Stream), which yields each
+/// The receiver implements [`Stream`](crate::stream::Stream), which yields each
 /// message until every sender is gone.
 pub struct UnboundedReceiver<T> {
     /// The channel receiver
@@ -74,7 +74,7 @@ pub struct UnboundedReceiver<T> {
 }
 
 // Yields each message until every sender is gone and the buffer is drained.
-impl<T> crate::io::Stream for UnboundedReceiver<T> {
+impl<T> crate::stream::Stream for UnboundedReceiver<T> {
     type Item = T;
 
     #[inline]
@@ -285,7 +285,7 @@ impl<T> UnboundedReceiver<T> {
     ///
     /// ```
     #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::mpsc;")]
-    #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::mpsc::error::TryRecvError;")]
+    #[doc = " use karmaio::sync::error::mpsc::TryRecvError;"]
     ///
     /// # karmaio::Runtime::new().unwrap().block_on(async {
     /// let (tx, mut rx) = mpsc::unbounded_channel();

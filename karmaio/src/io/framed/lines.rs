@@ -176,9 +176,9 @@ impl From<io::Error> for LinesCodecError {
 ///
 /// ```
 /// # karmaio::Runtime::new().unwrap().block_on(async {
-/// use karmaio::io::{
-///     Stream,
-///     framed::{BytesCodec, FramedRead},
+/// use karmaio::{
+///     io::framed::{BytesCodec, FramedRead},
+///     stream::Stream,
 /// };
 ///
 /// let mut chunks = FramedRead::new(&b"hello"[..], BytesCodec::new());

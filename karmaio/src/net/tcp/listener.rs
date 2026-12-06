@@ -10,7 +10,7 @@ use std::os::windows::io::{AsRawSocket, FromRawSocket, RawSocket};
 #[cfg(target_os = "linux")]
 use crate::driver::helpers::socket::Incoming;
 #[cfg(target_os = "linux")]
-use crate::io::Stream;
+use crate::stream::Stream;
 
 /// A TCP socket server listening for connections.
 ///
@@ -115,7 +115,7 @@ impl TcpListener {
     ///
     /// Backed by **io_uring multishot accept** (Linux **6.12+**). The runtime
     /// does not probe the kernel version. Submission occurs on the first
-    /// [`Stream::next`] poll so [`crate::io::StreamExt::with_cancellation`] can
+    /// [`Stream::next`] poll so [`crate::stream::StreamExt::with_cancellation`] can
     /// wrap the stream before it reaches the kernel. Wrap it before that first
     /// poll; wrapping after submission does not attach the existing request.
     /// Submission failures are yielded as the first error item. The multishot

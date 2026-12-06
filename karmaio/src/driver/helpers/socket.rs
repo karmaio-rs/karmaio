@@ -15,7 +15,7 @@ use crate::driver::ops::Op;
 #[cfg(target_os = "linux")]
 use crate::driver::ops::accept_multi::AcceptMulti;
 #[cfg(target_os = "linux")]
-use crate::io::Stream;
+use crate::stream::Stream;
 
 // This is an internal wrapper around socket operations for the runtime.
 // This wrapper abstracts and handles all the driver operations and os compatiblity,

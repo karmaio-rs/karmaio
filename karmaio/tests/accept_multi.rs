@@ -11,10 +11,11 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use karmaio::io::{AsyncReadExt, AsyncWriteExt, Stream};
+use karmaio::io::{AsyncReadExt, AsyncWriteExt};
 use karmaio::net::tcp::{TcpListener, TcpStream};
 use karmaio::net::unix::UnixListener;
-use karmaio::runtime::{CancellationSource, StreamExt, is_operation_canceled, spawn_local};
+use karmaio::runtime::{CancellationSource, is_operation_canceled, spawn_local};
+use karmaio::stream::{Stream, StreamExt};
 
 #[karmaio::test]
 async fn tcp_incoming_accepts_multiple_clients() {

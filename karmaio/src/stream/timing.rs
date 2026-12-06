@@ -4,11 +4,11 @@ use std::{fmt, pin::pin, time::Duration};
 
 use super::settle::{Settle, Stash, race_next};
 use crate::{
-    io::Stream,
+    stream::Stream,
     time::{Elapsed, Instant, sleep_until},
 };
 
-/// Stream for [`StreamExt::throttle`](crate::io::StreamExt::throttle).
+/// Stream for [`StreamExt::throttle`](crate::stream::StreamExt::throttle).
 #[derive(Debug)]
 #[must_use = "streams do nothing unless polled"]
 pub struct Throttle<S> {
@@ -46,7 +46,7 @@ impl<S: Stream> Stream for Throttle<S> {
     }
 }
 
-/// Stream for [`StreamExt::timeout`](crate::io::StreamExt::timeout).
+/// Stream for [`StreamExt::timeout`](crate::stream::StreamExt::timeout).
 #[must_use = "streams do nothing unless polled"]
 pub struct Timeout<S: Stream> {
     stream: S,
@@ -91,7 +91,7 @@ impl<S: Stream> Stream for Timeout<S> {
     }
 }
 
-/// Stream for [`StreamExt::chunks_timeout`](crate::io::StreamExt::chunks_timeout).
+/// Stream for [`StreamExt::chunks_timeout`](crate::stream::StreamExt::chunks_timeout).
 #[must_use = "streams do nothing unless polled"]
 pub struct ChunksTimeout<S: Stream> {
     stream: S,

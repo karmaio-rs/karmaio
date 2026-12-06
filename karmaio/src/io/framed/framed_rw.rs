@@ -2,9 +2,12 @@
 
 use std::fmt;
 
-use crate::io::{
-    AsyncRead, AsyncWrite, IntoOwnedSplit, Sink, Stream,
-    framed::{Decoder, Encoder, FramedRead, FramedWrite},
+use crate::{
+    io::{
+        AsyncRead, AsyncWrite, IntoOwnedSplit,
+        framed::{Decoder, Encoder, FramedRead, FramedWrite},
+    },
+    stream::{Sink, Stream},
 };
 
 /// A [`Stream`] and [`Sink`] over one connection.

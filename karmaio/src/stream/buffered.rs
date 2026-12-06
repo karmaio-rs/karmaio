@@ -9,7 +9,7 @@ use std::{
 };
 
 use super::settle::{Settle, Stash, race_next};
-use crate::{driver::helpers::scopes, io::Stream};
+use crate::{driver::helpers::scopes, stream::Stream};
 
 /// A future that runs inside a combinator, or its output once it is done.
 enum Task<F: Future> {
@@ -37,7 +37,7 @@ impl<F: Future> Task<F> {
     }
 }
 
-/// Stream for [`StreamExt::buffered`](crate::io::StreamExt::buffered).
+/// Stream for [`StreamExt::buffered`](crate::stream::StreamExt::buffered).
 #[must_use = "streams do nothing unless polled"]
 pub struct Buffered<S: Stream>
 where
@@ -123,7 +123,7 @@ where
     }
 }
 
-/// Stream for [`StreamExt::buffer_unordered`](crate::io::StreamExt::buffer_unordered).
+/// Stream for [`StreamExt::buffer_unordered`](crate::stream::StreamExt::buffer_unordered).
 #[must_use = "streams do nothing unless polled"]
 pub struct BufferUnordered<S: Stream>
 where

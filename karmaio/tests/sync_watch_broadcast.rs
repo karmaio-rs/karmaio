@@ -7,7 +7,7 @@ mod mock_task;
 use mock_task::spawn;
 
 flavor_tests! {
-    use karmaio::io::Stream;
+    use karmaio::stream::Stream;
     use sync::{broadcast, watch};
 
     #[test]
@@ -45,7 +45,7 @@ flavor_tests! {
 
         assert_eq!(rx1.try_recv(), Ok(1));
         assert_eq!(rx2.try_recv(), Ok(1));
-        assert_eq!(rx1.try_recv(), Err(broadcast::error::TryRecvError::Empty));
+        assert_eq!(rx1.try_recv(), Err(karmaio::sync::error::broadcast::TryRecvError::Empty));
     }
 
     #[test]
@@ -54,7 +54,7 @@ flavor_tests! {
         for i in 0..5 {
             tx.send(i).unwrap();
         }
-        assert_eq!(rx.try_recv(), Err(broadcast::error::TryRecvError::Lagged(3)));
+        assert_eq!(rx.try_recv(), Err(karmaio::sync::error::broadcast::TryRecvError::Lagged(3)));
         assert_eq!(rx.try_recv(), Ok(3));
         assert_eq!(rx.try_recv(), Ok(4));
     }

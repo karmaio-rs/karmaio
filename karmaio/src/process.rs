@@ -12,9 +12,9 @@
 //! completion primitive. Linux uses pidfds; on macOS, BSDs, and Windows the
 //! blocking-pool fallback is used for process waits.
 
-pub mod child;
-pub mod command;
-pub mod stdio;
+mod child;
+mod command;
+mod stdio;
 
 pub use child::Child;
 pub use command::Command;

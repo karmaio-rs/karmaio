@@ -18,8 +18,8 @@ use crate::{
     time::Timer,
 };
 
-pub mod queue;
-pub mod scheduler;
+mod queue;
+mod scheduler;
 
 // One scheduler per OS thread — only accessible inside the runtime
 scoped_thread_local!(static CURRENT_SCHEDULER: Scheduler);

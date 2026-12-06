@@ -11,7 +11,7 @@ use std::{
 
 use karmaio::{
     Runtime,
-    buf::IoBuf,
+    buf::{BufResult, IoBuf},
     fs,
     io::{AsyncReadAtExt, AsyncReadExt, AsyncWriteAtExt, AsyncWriteExt},
 };
@@ -76,7 +76,7 @@ fn file_lifecycle_and_path_metadata() -> io::Result<()> {
     let mut runtime = Runtime::new()?;
 
     runtime.block_on(async {
-        fs::write(&source, b"karma").await?;
+        fs::write(&source, b"karma").await.0?;
         assert_eq!(fs::read(&source).await?, b"karma");
 
         let metadata = fs::metadata(&source).await?;
@@ -98,7 +98,8 @@ fn file_lifecycle_and_path_metadata() -> io::Result<()> {
         assert_eq!(fs::read(&renamed).await?, b"karma");
 
         let large_contents = vec![0x5a; 24 * 1024];
-        fs::write(&large_path, &large_contents).await?;
+        let BufResult(result, large_contents) = fs::write(&large_path, large_contents).await;
+        result?;
         assert_eq!(fs::read(&large_path).await?, large_contents);
 
         fs::remove_file(&source).await?;
@@ -156,7 +157,7 @@ fn recursive_directory_operations() -> io::Result<()> {
     runtime.block_on(async {
         fs::create_dir_all(Path::new("")).await?;
         fs::create_dir_all(&tree).await?;
-        fs::write(tree.join("file.txt"), b"content").await?;
+        fs::write(tree.join("file.txt"), b"content").await.0?;
         assert!(fs::metadata(&tree).await?.is_dir());
 
         fs::remove_dir_all(root.path().join("one")).await?;

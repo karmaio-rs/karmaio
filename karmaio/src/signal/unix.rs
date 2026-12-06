@@ -211,7 +211,7 @@ impl Signal {
 }
 
 /// Yields once per (coalesced) delivery of the signal. Never ends.
-impl crate::io::Stream for Signal {
+impl crate::stream::Stream for Signal {
     type Item = ();
 
     async fn next(&mut self) -> Option<()> {
@@ -261,7 +261,7 @@ impl Future for CtrlC {
 }
 
 /// Yields once per (coalesced) Ctrl-C. Never ends.
-impl crate::io::Stream for CtrlC {
+impl crate::stream::Stream for CtrlC {
     type Item = ();
 
     async fn next(&mut self) -> Option<()> {

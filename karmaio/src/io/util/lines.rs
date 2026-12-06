@@ -1,6 +1,7 @@
 use std::{io, mem};
 
-use crate::io::{AsyncBufRead, AsyncBufReadExt, Stream};
+use crate::io::{AsyncBufRead, AsyncBufReadExt};
+use crate::stream::Stream;
 
 /// A stream of the lines in a buffered reader.
 ///

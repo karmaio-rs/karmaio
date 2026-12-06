@@ -3,7 +3,7 @@
 use std::{fmt, future::Future, marker::PhantomData};
 
 use super::settle::FutSlot;
-use crate::{io::Stream, runtime::coop::consume_budget};
+use crate::{runtime::coop::consume_budget, stream::Stream};
 
 /// Converts an iterator into a stream. Created by [`iter`].
 #[derive(Debug, Clone)]
@@ -195,7 +195,7 @@ pub struct Unfold<T, F, Fut: Future> {
 ///
 /// ```
 /// # karmaio::Runtime::new().unwrap().block_on(async {
-/// use karmaio::io::{StreamExt, stream};
+/// use karmaio::stream::{self, StreamExt};
 ///
 /// let countdown = stream::unfold(3, |n| async move { (n > 0).then(|| (n, n - 1)) });
 /// assert_eq!(countdown.collect::<Vec<_>>().await, [3, 2, 1]);

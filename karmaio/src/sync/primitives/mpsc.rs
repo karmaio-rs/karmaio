@@ -110,7 +110,7 @@ pub use self::{
     bounded::{OwnedPermit, Permit, PermitIterator, Receiver, Sender, WeakSender, channel},
     unbounded::{UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel},
 };
-pub use crate::sync::error::mpsc as error;
+pub(crate) use crate::sync::error::mpsc as error;
 
 /// The number of values a block can contain.
 ///

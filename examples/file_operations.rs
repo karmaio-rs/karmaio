@@ -13,7 +13,9 @@ async fn main() -> std::io::Result<()> {
 
     // Write to a file
     println!("Writing to file...");
-    karmaio::fs::write(&path, b"Hello, karmaio!\nThis is an async file operation.").await?;
+    karmaio::fs::write(&path, b"Hello, karmaio!\nThis is an async file operation.")
+        .await
+        .0?;
     println!("File written successfully.");
 
     // Read from a file

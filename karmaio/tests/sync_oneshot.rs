@@ -7,7 +7,8 @@ mod mock_task;
 use mock_task::spawn;
 
 flavor_tests! {
-    use sync::oneshot::{self, error::{RecvError, TryRecvError}};
+    use karmaio::sync::error::oneshot::{RecvError, TryRecvError};
+    use sync::oneshot;
 
     #[test]
     fn receiver_wakes_when_value_is_sent() {

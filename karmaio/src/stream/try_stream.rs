@@ -3,7 +3,7 @@
 use std::{fmt, future::Future};
 
 use super::settle::FutSlot;
-use crate::io::Stream;
+use crate::stream::Stream;
 
 /// A stream of `Result`s, such as the `io::Result` items of karmaio's I/O
 /// streams. Implemented for every such stream.

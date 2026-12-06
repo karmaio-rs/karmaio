@@ -69,7 +69,7 @@ struct Job {
 /// This is the **owner**: only one exists per pool lifetime. It holds the same
 /// `Arc` as every [`BlockingPoolHandle`], but its `Drop` runs shutdown. Handles
 /// are cheap clones for dispatch without taking ownership.
-pub struct BlockingPool {
+pub(crate) struct BlockingPool {
     inner: Arc<PoolInner>,
 }
 
@@ -80,7 +80,7 @@ pub struct BlockingPool {
 /// the owner still shuts the pool down. Handles only share access to the inner
 /// state so workers and the runtime can enqueue jobs without moving the owner.
 #[derive(Clone)]
-pub struct BlockingPoolHandle {
+pub(crate) struct BlockingPoolHandle {
     inner: Arc<PoolInner>,
 }
 
@@ -109,7 +109,7 @@ impl BlockingPool {
     /// # Panics
     ///
     /// Panics if `thread_cap` is zero.
-    pub fn new(thread_cap: usize, keep_alive: Duration) -> Self {
+    pub(crate) fn new(thread_cap: usize, keep_alive: Duration) -> Self {
         let thread_cap = NonZeroUsize::new(thread_cap).expect("blocking pool thread cap must be nonzero");
         Self {
             inner: Arc::new(PoolInner {
@@ -131,7 +131,7 @@ impl BlockingPool {
     }
 
     /// Cloneable handle for dispatching work without owning the pool.
-    pub fn handle(&self) -> BlockingPoolHandle {
+    pub(crate) fn handle(&self) -> BlockingPoolHandle {
         BlockingPoolHandle {
             inner: Arc::clone(&self.inner),
         }
@@ -140,7 +140,8 @@ impl BlockingPool {
     /// Dispatch a job onto the pool.
     ///
     /// Panics if the OS cannot spawn a worker and no workers are available.
-    pub fn dispatch<F>(&self, f: F)
+    #[cfg(test)]
+    pub(crate) fn dispatch<F>(&self, f: F)
     where
         F: FnOnce() + Send + 'static,
     {
@@ -191,7 +192,7 @@ impl BlockingPoolHandle {
     /// Dispatch a job onto the pool.
     ///
     /// Panics if the OS cannot spawn a worker and no workers are available.
-    pub fn dispatch<F>(&self, f: F)
+    pub(crate) fn dispatch<F>(&self, f: F)
     where
         F: FnOnce() + Send + 'static,
     {

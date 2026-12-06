@@ -26,11 +26,13 @@ use std::net::SocketAddr;
 #[cfg(target_os = "linux")]
 use karmaio::buf::IoBuf;
 #[cfg(target_os = "linux")]
-use karmaio::io::{AsyncWriteExt, Stream};
+use karmaio::io::AsyncWriteExt;
 #[cfg(target_os = "linux")]
 use karmaio::net::tcp::TcpListener;
 #[cfg(target_os = "linux")]
 use karmaio::runtime::spawn_local;
+#[cfg(target_os = "linux")]
+use karmaio::stream::Stream;
 
 #[cfg(target_os = "linux")]
 #[karmaio::main]

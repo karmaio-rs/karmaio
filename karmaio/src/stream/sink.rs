@@ -1,9 +1,9 @@
-//! Pure-async sink traits for karmaio.
-//!
-//! These are intentionally independent of framed I/O so any consumer of async
-//! values can implement them (network framed writers, channels, logs, …).
+// Pure-async sink traits for karmaio.
+//
+// These are intentionally independent of framed I/O so any consumer of async
+// values can implement them (network framed writers, channels, logs, …).
 
-use crate::io::Stream;
+use crate::stream::Stream;
 
 /// A sink into which values can be sent asynchronously in pure async/await.
 ///

@@ -3,9 +3,9 @@
 use std::{fmt, future::poll_fn, pin::pin, task::Poll};
 
 use super::settle::Stash;
-use crate::io::Stream;
+use crate::stream::Stream;
 
-/// Stream for [`StreamExt::flatten`](crate::io::StreamExt::flatten).
+/// Stream for [`StreamExt::flatten`](crate::stream::StreamExt::flatten).
 #[must_use = "streams do nothing unless polled"]
 pub struct Flatten<S: Stream> {
     stream: S,
@@ -37,7 +37,7 @@ where
     }
 }
 
-/// Stream for [`StreamExt::flat_map`](crate::io::StreamExt::flat_map).
+/// Stream for [`StreamExt::flat_map`](crate::stream::StreamExt::flat_map).
 #[must_use = "streams do nothing unless polled"]
 pub struct FlatMap<S, U, F> {
     stream: S,
@@ -76,7 +76,7 @@ where
     }
 }
 
-/// Stream for [`StreamExt::chunks`](crate::io::StreamExt::chunks).
+/// Stream for [`StreamExt::chunks`](crate::stream::StreamExt::chunks).
 #[must_use = "streams do nothing unless polled"]
 pub struct Chunks<S: Stream> {
     stream: S,
@@ -128,7 +128,7 @@ impl<S: Stream> Stream for Chunks<S> {
     }
 }
 
-/// Stream for [`StreamExt::zip`](crate::io::StreamExt::zip).
+/// Stream for [`StreamExt::zip`](crate::stream::StreamExt::zip).
 #[must_use = "streams do nothing unless polled"]
 pub struct Zip<A: Stream, B: Stream> {
     a: A,

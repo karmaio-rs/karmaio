@@ -1,3 +1,11 @@
+//! Owned buffer traits and adapters for completion-based I/O.
+//!
+//! Completion-based drivers need to own a buffer for the whole lifetime of an
+//! operation, so I/O methods take ownership of the buffer and hand it back
+//! alongside the result as a [`BufResult`]. [`IoBuf`] and [`IoBufMut`] describe
+//! initialized and uninitialized-capacity buffers, the vectored variants cover
+//! scatter/gather I/O, and [`Slice`] and friends narrow a buffer to a window.
+
 mod buf_result;
 mod io_buf;
 mod io_buf_ext;

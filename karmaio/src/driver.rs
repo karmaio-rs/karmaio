@@ -218,7 +218,7 @@ impl Driver {
 
     /// Create a multishot stream whose request is submitted on its first poll.
     ///
-    /// Deferring submission lets [`crate::io::StreamExt::with_cancellation`]
+    /// Deferring submission lets [`crate::stream::StreamExt::with_cancellation`]
     /// install its scope before the operation reaches the kernel.
     #[cfg(target_os = "linux")]
     pub(crate) fn defer_multi_op<T: UringMultishotOperation + 'static>(&self, data: T) -> MultiOp<T> {

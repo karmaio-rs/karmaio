@@ -20,7 +20,7 @@
 //!
 //! ```
 //! use bytes::Bytes;
-//! use karmaio::io::{Sink, Stream};
+//! use karmaio::stream::{Sink, Stream};
 //! use karmaio::io::framed::{FramedRead, FramedWrite, LengthDelimitedCodec};
 //!
 //! karmaio::Runtime::new().unwrap().block_on(async {
@@ -37,8 +37,8 @@
 //! });
 //! ```
 //!
-//! [`Stream`]: crate::io::Stream
-//! [`Sink`]: crate::io::Sink
+//! [`Stream`]: crate::stream::Stream
+//! [`Sink`]: crate::stream::Sink
 
 mod codec;
 mod framed_read;

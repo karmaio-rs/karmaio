@@ -9,8 +9,8 @@ use std::{
 
 use crate::{
     driver::{Handle, helpers::scopes},
-    io::Stream,
     runtime::local::CURRENT_DRIVER,
+    stream::Stream,
 };
 
 /// What a raced `next()` produced, kept in the combinator until it is

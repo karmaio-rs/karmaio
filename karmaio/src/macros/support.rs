@@ -18,12 +18,16 @@ pub use karmaio_macros::{join, select, try_join};
 /// A future, then its output once it has completed, then nothing once the
 /// output is taken.
 pub enum MaybeDone<F: Future> {
+    /// The future has not completed yet.
     Pending(F),
+    /// The future completed and its output is waiting to be taken.
     Done(F::Output),
+    /// The output has been taken.
     Taken,
 }
 
 impl<F: Future> MaybeDone<F> {
+    /// Wraps a future that has not been polled yet.
     pub fn new(future: impl IntoFuture<IntoFuture = F>) -> Self {
         Self::Pending(future.into_future())
     }

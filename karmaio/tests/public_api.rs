@@ -1,10 +1,10 @@
 use std::io;
 
-use karmaio::io::Stream;
 use karmaio::runtime::{
-    CancellationSource, CancellationToken, FutureExt, OperationCanceled, StreamExt, WithCancellation,
-    is_operation_canceled, operation_canceled,
+    CancellationSource, CancellationToken, FutureExt, OperationCanceled, WithCancellation, is_operation_canceled,
+    operation_canceled,
 };
+use karmaio::stream::{Stream, StreamExt};
 
 struct OneItem(bool);
 

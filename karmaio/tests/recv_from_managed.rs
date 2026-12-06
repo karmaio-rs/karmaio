@@ -6,8 +6,8 @@
 
 use std::net::SocketAddr;
 
-use karmaio::io::Stream;
 use karmaio::net::udp::UdpSocket;
+use karmaio::stream::Stream;
 
 #[karmaio::test]
 async fn udp_recv_from_managed_returns_peer() {

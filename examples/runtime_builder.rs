@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use karmaio::builder::RuntimeBuilder;
+use karmaio::RuntimeBuilder;
 use karmaio::runtime::Runtime;
 use karmaio::time::sleep;
 

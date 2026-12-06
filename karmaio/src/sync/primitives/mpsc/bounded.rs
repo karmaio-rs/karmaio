@@ -96,7 +96,7 @@ pub struct OwnedPermit<T> {
 ///
 /// Instances are created by the [`channel`] function.
 ///
-/// The receiver implements [`Stream`](crate::io::Stream), which yields each
+/// The receiver implements [`Stream`](crate::stream::Stream), which yields each
 /// message until every sender is gone.
 pub struct Receiver<T> {
     /// The channel receiver.
@@ -330,7 +330,7 @@ impl<T> Receiver<T> {
     ///
     /// ```
     #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::mpsc;")]
-    #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::mpsc::error::TryRecvError;")]
+    #[doc = " use karmaio::sync::error::mpsc::TryRecvError;"]
     ///
     /// # karmaio::Runtime::new().unwrap().block_on(async {
     /// let (tx, mut rx) = mpsc::channel(100);
@@ -618,7 +618,7 @@ shared_only! {
 }
 
 // Yields each message until every sender is gone and the buffer is drained.
-impl<T> crate::io::Stream for Receiver<T> {
+impl<T> crate::stream::Stream for Receiver<T> {
     type Item = T;
 
     #[inline]

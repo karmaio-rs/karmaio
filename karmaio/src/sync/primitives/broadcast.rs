@@ -111,7 +111,7 @@
 //!
 //! ```
 #![doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::broadcast;")]
-#![doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::broadcast::error::RecvError;")]
+#![doc = " use karmaio::sync::error::broadcast::RecvError;"]
 //!
 //! # karmaio::Runtime::new().unwrap().block_on(async {
 //! // Capacity 2 → ring buffer of length 2.
@@ -219,7 +219,7 @@ pub struct WeakSender<T> {
 /// Must not be used concurrently. Messages may be retrieved using
 /// [`recv`][Receiver::recv].
 ///
-/// The receiver implements [`Stream`](crate::io::Stream). The stream yields
+/// The receiver implements [`Stream`](crate::stream::Stream). The stream yields
 /// `Err(RecvError::Lagged(_))` when the receiver falls behind, and ends once
 /// every sender is gone.
 ///
@@ -256,7 +256,7 @@ pub struct Receiver<T> {
     next: u64,
 }
 
-pub use crate::sync::error::broadcast as error;
+pub(crate) use crate::sync::error::broadcast as error;
 
 use self::error::{RecvError, SendError, TryRecvError};
 
@@ -1345,7 +1345,7 @@ impl<T: Clone> Receiver<T> {
     ///
     /// ```
     #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::broadcast;")]
-    #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::broadcast::error::RecvError;")]
+    #[doc = " use karmaio::sync::error::broadcast::RecvError;"]
     ///
     /// # karmaio::Runtime::new().unwrap().block_on(async {
     /// let (tx, mut rx) = broadcast::channel(2);
@@ -1446,7 +1446,7 @@ shared_only! {
 
 // Yields each value, or the number of skipped values when the receiver lags,
 // and ends once every sender is gone.
-impl<T: Clone> crate::io::Stream for Receiver<T> {
+impl<T: Clone> crate::stream::Stream for Receiver<T> {
     type Item = Result<T, RecvError>;
 
     async fn next(&mut self) -> Option<Self::Item> {

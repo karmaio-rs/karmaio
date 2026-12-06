@@ -2,14 +2,14 @@
 //!
 //! This module provides async utilities for executing code after a set period of
 //! time. These types must be used from within the context of the
-//! [`Runtime`](crate::runtime::local::Runtime).
+//! [`Runtime`](crate::runtime::Runtime).
 //!
 //! # Examples
 //!
 //! ```
 //! use std::time::Duration;
 //!
-//! use karmaio::runtime::local::Runtime;
+//! use karmaio::runtime::Runtime;
 //! use karmaio::time::sleep;
 //!
 //! # fn main() -> std::io::Result<()> {

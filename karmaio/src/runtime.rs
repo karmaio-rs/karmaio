@@ -65,7 +65,7 @@
 //! future is being polled. Bind them before the operation's first poll: once
 //! an operation has been submitted, wrapping later does not attach it.
 //! Likewise, wrap a multishot stream before its first
-//! [`crate::io::Stream::next`] call.
+//! [`crate::stream::Stream::next`] call.
 //!
 //! The combinators do not make arbitrary futures cancellation-aware. For
 //! example, wrapping [`std::future::pending`] in `with_cancellation` does not
@@ -80,23 +80,21 @@
 use crate::task::Task;
 
 mod abort_on_drop;
-pub mod blocking;
+pub(crate) mod blocking;
 mod cancel;
 pub mod coop;
 mod join_set;
-pub mod local;
+pub(crate) mod local;
 #[cfg(feature = "sync")]
 mod task_tracker;
 mod yield_now;
 
-pub use crate::io::StreamExt;
 pub use crate::task::{AbortHandle, Id, JoinError, JoinHandle, task_id, try_task_id};
 pub use abort_on_drop::AbortOnDropHandle;
-pub use blocking::{BlockingPool, BlockingPoolHandle};
 pub(crate) use cancel::map_cancel_result;
 pub use cancel::{
-    CancellationSource, CancellationToken, FutureExt, OperationCanceled, WithCancellation, WithCancellationFailFast,
-    is_operation_canceled, operation_canceled,
+    CancellationSource, CancellationToken, Cancelled, FutureExt, OperationCanceled, WithCancellation,
+    WithCancellationFailFast, is_operation_canceled, operation_canceled,
 };
 pub use join_set::JoinSet;
 pub use local::{Runtime, spawn_blocking, spawn_local};

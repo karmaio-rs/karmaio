@@ -44,8 +44,8 @@ process = ["windows-sys/Win32_Storage_FileSystem"]
 # On Windows, enables console control handler APIs.
 signal = ["windows-sys/Win32_System_Console"]
 
-# Stream combinators and constructors (`karmaio::io::stream`), and `io::StreamReader`. The `Stream` trait itself
-# is always available.
+# Stream combinators and constructors (`karmaio::stream`), and `io::StreamReader`. The `Stream` and `Sink` traits
+# themselves are always available.
 stream = []
 
 # Async synchronization primitives (`karmaio::sync`): thread-safe `shared` and single-threaded `local`

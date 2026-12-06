@@ -8,8 +8,9 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::thread;
 
-use karmaio::io::{AsyncReadMulti, Stream};
+use karmaio::io::AsyncReadMulti;
 use karmaio::net::{tcp::TcpListener, udp::UdpSocket};
+use karmaio::stream::Stream;
 
 #[karmaio::test]
 async fn tcp_recv_multi_reads_multiple_chunks() {

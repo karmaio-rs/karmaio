@@ -1,3 +1,11 @@
+//! Asynchronous file system operations, modeled after [`std::fs`].
+//!
+//! Operations on an open [`File`] and the free functions such as [`read()`](fn@read),
+//! [`write()`](fn@write) and [`create_dir_all`] are driven by the completion driver where
+//! the platform supports it, and otherwise run on the blocking pool so they
+//! never stall the executor. Buffer-based methods take ownership of the buffer
+//! and return it with the result as a [`BufResult`].
+
 mod dir;
 mod dir_builder;
 mod file;
@@ -11,9 +19,9 @@ mod symlink;
 use std::path::Path;
 
 use crate::{
-    buf::Slice,
+    buf::{BufResult, IoBuf},
     driver::ops::Op,
-    io::{AsyncReadAtExt, AsyncWriteAt},
+    io::{AsyncReadAtExt, AsyncWriteAtExt},
 };
 
 pub use dir::*;
@@ -48,29 +56,30 @@ pub async fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
     Ok(contents)
 }
 
-/// Writes a slice as the entire contents of a file.
+/// Writes a buffer as the entire contents of a file.
 ///
 /// This function will create a file if it does not exist, and will entirely replace its contents if it does.
 ///
+/// The buffer is written without being copied and is returned with the result, on failure too.
+///
 /// This is an async version of [`std::fs::write`].
-pub async fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
-    let mut file = file::File::create(path).await?;
-    let mut buf = contents.as_ref().to_vec();
-    let len = buf.len();
-    let mut offset = 0usize;
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be created, written or closed.
+pub async fn write<B: IoBuf>(path: impl AsRef<Path>, contents: B) -> BufResult<(), B> {
+    let mut file = match file::File::create(path).await {
+        Ok(file) => file,
+        Err(error) => return BufResult(Err(error), contents),
+    };
 
-    while offset < len {
-        let slice = Slice::new(buf, offset, len);
-        let (res, slice) = file.write_at(slice, offset as u64).await.into_parts();
-        buf = slice.into_inner();
-        let n = res?;
-        if n == 0 {
-            return Err(std::io::Error::from(std::io::ErrorKind::WriteZero));
-        }
-        offset += n;
-    }
+    let BufResult(result, contents) = file.write_all_at(contents, 0).await;
+    let result = match result {
+        Ok(()) => file.close().await,
+        Err(error) => Err(error),
+    };
 
-    file.close().await
+    BufResult(result, contents)
 }
 
 /// Renames a file or directory to a new name, replacing the original file if `to` already exists.

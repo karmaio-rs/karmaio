@@ -1,6 +1,7 @@
 //! Multishot managed async reads (stream of pool buffers).
 
-use crate::io::{AsyncReadManaged, Stream};
+use crate::io::AsyncReadManaged;
+use crate::stream::Stream;
 use std::io;
 
 /// Asynchronously reads a stream of runtime-provided buffers.

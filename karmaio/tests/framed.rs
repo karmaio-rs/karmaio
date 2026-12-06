@@ -20,11 +20,12 @@ use bytes::{BufMut, Bytes, BytesMut};
 use karmaio::{
     buf::{BufResult, IoBuf, IoBufExt, IoBufMut},
     io::{
-        AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, Sink, Stream,
+        AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt,
         framed::{Decoder, Encoder, Framed, FramedRead, FramedWrite, LengthDelimitedCodec, LinesCodec},
     },
     net::tcp::{TcpListener, TcpStream},
     runtime::spawn_local,
+    stream::{Sink, Stream},
 };
 
 /// Reader over static bytes that returns at most `step` bytes per read.

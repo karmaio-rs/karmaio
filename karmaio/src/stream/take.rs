@@ -3,9 +3,9 @@
 use std::{fmt, future::Future, pin::Pin};
 
 use super::settle::{Settle, Stash, race_next};
-use crate::{driver::helpers::scopes, io::Stream};
+use crate::{driver::helpers::scopes, stream::Stream};
 
-/// Stream for [`StreamExt::take`](crate::io::StreamExt::take).
+/// Stream for [`StreamExt::take`](crate::stream::StreamExt::take).
 #[derive(Debug)]
 #[must_use = "streams do nothing unless polled"]
 pub struct Take<S> {
@@ -43,7 +43,7 @@ impl<S: Stream> Stream for Take<S> {
     }
 }
 
-/// Stream for [`StreamExt::skip`](crate::io::StreamExt::skip).
+/// Stream for [`StreamExt::skip`](crate::stream::StreamExt::skip).
 #[derive(Debug)]
 #[must_use = "streams do nothing unless polled"]
 pub struct Skip<S> {
@@ -77,7 +77,7 @@ impl<S: Stream> Stream for Skip<S> {
     }
 }
 
-/// Stream for [`StreamExt::take_while`](crate::io::StreamExt::take_while).
+/// Stream for [`StreamExt::take_while`](crate::stream::StreamExt::take_while).
 #[must_use = "streams do nothing unless polled"]
 pub struct TakeWhile<S, F> {
     stream: S,
@@ -112,7 +112,7 @@ impl<S: Stream, F: FnMut(&S::Item) -> bool> Stream for TakeWhile<S, F> {
     }
 }
 
-/// Stream for [`StreamExt::skip_while`](crate::io::StreamExt::skip_while).
+/// Stream for [`StreamExt::skip_while`](crate::stream::StreamExt::skip_while).
 #[must_use = "streams do nothing unless polled"]
 pub struct SkipWhile<S, F> {
     stream: S,
@@ -153,7 +153,7 @@ impl<S: Stream, F: FnMut(&S::Item) -> bool> Stream for SkipWhile<S, F> {
     }
 }
 
-/// Stream for [`StreamExt::take_until`](crate::io::StreamExt::take_until).
+/// Stream for [`StreamExt::take_until`](crate::stream::StreamExt::take_until).
 #[must_use = "streams do nothing unless polled"]
 pub struct TakeUntil<S: Stream, F> {
     stream: S,
@@ -206,7 +206,7 @@ impl<S: Stream, F: Future> Stream for TakeUntil<S, F> {
     }
 }
 
-/// Stream for [`StreamExt::fuse`](crate::io::StreamExt::fuse).
+/// Stream for [`StreamExt::fuse`](crate::stream::StreamExt::fuse).
 #[derive(Debug)]
 #[must_use = "streams do nothing unless polled"]
 pub struct Fuse<S> {
@@ -246,7 +246,7 @@ impl<S: Stream> Stream for Fuse<S> {
     }
 }
 
-/// Stream for [`StreamExt::chain`](crate::io::StreamExt::chain).
+/// Stream for [`StreamExt::chain`](crate::stream::StreamExt::chain).
 #[derive(Debug)]
 #[must_use = "streams do nothing unless polled"]
 pub struct Chain<A, B> {
@@ -291,7 +291,7 @@ impl<A: Stream, B: Stream<Item = A::Item>> Stream for Chain<A, B> {
     }
 }
 
-/// Stream for [`StreamExt::peekable`](crate::io::StreamExt::peekable).
+/// Stream for [`StreamExt::peekable`](crate::stream::StreamExt::peekable).
 #[must_use = "streams do nothing unless polled"]
 pub struct Peekable<S: Stream> {
     stream: S,

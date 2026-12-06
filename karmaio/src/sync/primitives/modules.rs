@@ -42,4 +42,6 @@ pub use rwlock::{
 pub use semaphore::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 pub use set_once::{SetOnce, SetOnceError};
 
-pub use crate::sync::error::{AcquireError, TryAcquireError, TryLockError};
+
+// Internal paths for the primitives; the public home of these types is `sync::error`.
+pub(crate) use crate::sync::error::{AcquireError, TryAcquireError, TryLockError};

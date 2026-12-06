@@ -10,7 +10,7 @@ use super::sleep::sleep_until;
 /// well.
 ///
 /// Interval timers are tied to the current runtime thread and must be used from
-/// within a [`Runtime`](crate::runtime::local::Runtime).
+/// within a [`Runtime`](crate::runtime::Runtime).
 #[derive(Debug)]
 pub struct Interval {
     first_ticked: bool,
@@ -60,7 +60,7 @@ impl Interval {
 }
 
 /// Yields the instant of each tick, forever. See [`Interval::tick`].
-impl crate::io::Stream for Interval {
+impl crate::stream::Stream for Interval {
     type Item = Instant;
 
     async fn next(&mut self) -> Option<Instant> {

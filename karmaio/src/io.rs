@@ -15,9 +15,7 @@ mod buffer;
 pub mod framed;
 mod op_slot;
 mod read;
-mod sink;
 mod split;
-pub mod stream;
 mod util;
 mod write;
 
@@ -28,9 +26,7 @@ pub use read::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadAt, AsyncReadAtExt, AsyncReadExt, AsyncReadManaged,
     AsyncReadMulti, BufReader,
 };
-pub use sink::{Sink, SinkExt};
 pub use split::{IntoOwnedSplit, ReuniteError, ReuniteErrorKind, ReuniteOwned};
-pub use stream::{Stream, StreamExt};
 #[cfg(feature = "stream")]
 #[cfg_attr(docsrs, doc(cfg(feature = "stream")))]
 pub use util::StreamReader;

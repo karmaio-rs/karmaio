@@ -82,7 +82,7 @@ impl RuntimeConfig {
 ///
 /// ```no_run
 /// use std::time::Duration;
-/// use karmaio::builder::RuntimeBuilder;
+/// use karmaio::RuntimeBuilder;
 ///
 /// let mut rt = RuntimeBuilder::new()
 ///     .blocking_threads(128)

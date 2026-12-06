@@ -9,8 +9,9 @@ mod scripted;
 use std::io;
 
 use karmaio::io::{
-    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, BufWriter, Stream,
+    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, BufWriter,
 };
+use karmaio::stream::Stream;
 use scripted::{ReadStep, ScriptedReader, ScriptedWriter, WriteStep, poll_once_then_drop};
 
 #[karmaio::test]

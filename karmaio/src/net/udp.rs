@@ -201,7 +201,9 @@ impl UdpSocket {
     /// Requires Linux 6.12+ (karmaio does not probe the kernel version).
     #[cfg(target_os = "linux")]
     #[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
-    pub fn recv_multi(&self) -> std::io::Result<impl crate::io::Stream<Item = std::io::Result<RecvDatagram>> + use<>> {
+    pub fn recv_multi(
+        &self,
+    ) -> std::io::Result<impl crate::stream::Stream<Item = std::io::Result<RecvDatagram>> + use<>> {
         self.inner.recv_datagram_multi(false)
     }
 
@@ -232,7 +234,7 @@ impl UdpSocket {
     #[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
     pub fn recv_from_multi(
         &self,
-    ) -> std::io::Result<impl crate::io::Stream<Item = std::io::Result<RecvDatagram>> + use<>> {
+    ) -> std::io::Result<impl crate::stream::Stream<Item = std::io::Result<RecvDatagram>> + use<>> {
         self.inner.recv_from_multi()
     }
 

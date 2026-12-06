@@ -250,7 +250,7 @@ pub struct Receiver<T> {
     inner: Option<Shared<Inner<T>>>,
 }
 
-pub use crate::sync::error::oneshot as error;
+pub(crate) use crate::sync::error::oneshot as error;
 
 use self::error::*;
 
@@ -598,7 +598,7 @@ impl<T> Receiver<T> {
     ///
     /// ```
     #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::oneshot;")]
-    #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::oneshot::error::TryRecvError;")]
+    #[doc = " use karmaio::sync::error::oneshot::TryRecvError;"]
     ///
     /// # karmaio::Runtime::new().unwrap().block_on(async {
     /// let (tx, mut rx) = oneshot::channel();
@@ -803,7 +803,7 @@ impl<T> Receiver<T> {
     ///
     /// ```
     #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::oneshot;")]
-    #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::oneshot::error::TryRecvError;")]
+    #[doc = " use karmaio::sync::error::oneshot::TryRecvError;"]
     ///
     /// # karmaio::Runtime::new().unwrap().block_on(async {
     /// let (tx, mut rx) = oneshot::channel();
@@ -828,7 +828,7 @@ impl<T> Receiver<T> {
     ///
     /// ```
     #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::oneshot;")]
-    #[doc = concat!(" use ", concat!("karmaio::sync::", flavor_name!()), "::oneshot::error::TryRecvError;")]
+    #[doc = " use karmaio::sync::error::oneshot::TryRecvError;"]
     ///
     /// # karmaio::Runtime::new().unwrap().block_on(async {
     /// let (tx, mut rx) = oneshot::channel::<()>();

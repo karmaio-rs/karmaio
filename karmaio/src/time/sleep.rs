@@ -10,7 +10,7 @@ use super::driver::create_timer;
 /// To run something regularly on a schedule, see [`super::interval`].
 ///
 /// Timer futures are tied to the current runtime thread and must be used from
-/// within a [`Runtime`](crate::runtime::local::Runtime).
+/// within a [`Runtime`](crate::runtime::Runtime).
 pub async fn sleep(duration: Duration) {
     sleep_until(Instant::now() + duration).await;
 }
@@ -20,7 +20,7 @@ pub async fn sleep(duration: Duration) {
 /// To run something regularly on a schedule, see [`super::interval`].
 ///
 /// Timer futures are tied to the current runtime thread and must be used from
-/// within a [`Runtime`](crate::runtime::local::Runtime).
+/// within a [`Runtime`](crate::runtime::Runtime).
 pub async fn sleep_until(deadline: Instant) {
     create_timer(deadline).await;
 }

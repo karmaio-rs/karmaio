@@ -23,8 +23,7 @@
 
 use std::{cell::Cell, marker, thread::LocalKey};
 
-/// The macro. See the module level documentation for the description and examples.
-#[macro_export]
+// Declares a scoped thread-local. See the module level documentation for the description.
 macro_rules! scoped_thread_local {
     ($(#[$attrs:meta])* $vis:vis static $name:ident: $ty:ty) => (
         $(#[$attrs])*

@@ -154,8 +154,8 @@ impl CancellationToken {
     /// # Panics
     ///
     /// Panics if polled outside a karmaio runtime.
-    pub fn cancelled(&self) -> WaitFuture {
-        WaitFuture {
+    pub fn cancelled(&self) -> Cancelled {
+        Cancelled {
             id: self.id,
             driver: None,
             registration: None,
@@ -168,14 +168,14 @@ impl CancellationToken {
 ///
 /// Dropping this future removes its waker registration from the source.
 #[must_use = "futures do nothing unless polled or awaited"]
-pub struct WaitFuture {
+pub struct Cancelled {
     id: ScopeId,
     driver: Option<Handle>,
     registration: Option<crate::driver::helpers::scopes::WaiterId>,
     _local: PhantomData<*const ()>,
 }
 
-impl Future for WaitFuture {
+impl Future for Cancelled {
     type Output = ();
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
@@ -197,7 +197,7 @@ impl Future for WaitFuture {
     }
 }
 
-impl Drop for WaitFuture {
+impl Drop for Cancelled {
     fn drop(&mut self) {
         if let (Some(driver), Some(registration)) = (&self.driver, self.registration) {
             driver.unsubscribe_scope(self.id, registration);
@@ -232,8 +232,8 @@ impl<F: Future> FutureExt for F {}
 
 /// Future returned by [`FutureExt::with_cancellation`].
 ///
-/// Also implements [`crate::io::Stream`] when wrapping a stream. Wrap the
-/// stream before its first [`crate::io::Stream::next`] call; already-submitted
+/// Also implements [`crate::stream::Stream`] when wrapping a stream. Wrap the
+/// stream before its first [`crate::stream::Stream::next`] call; already-submitted
 /// operations are not attached retroactively.
 pub struct WithCancellation<F> {
     pub(crate) future: F,
@@ -265,7 +265,7 @@ impl<F> WithCancellation<F> {
 /// Future returned by [`WithCancellation::fail_fast`].
 #[must_use = "futures do nothing unless polled or awaited"]
 pub struct WithCancellationFailFast<F> {
-    cancelled: WaitFuture,
+    cancelled: Cancelled,
     future: WithCancellation<F>,
 }
 

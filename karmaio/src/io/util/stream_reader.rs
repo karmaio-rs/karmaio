@@ -4,7 +4,8 @@ use std::io;
 
 use crate::{
     buf::{BufResult, IoBuf, IoBufExt, IoBufMut, Slice},
-    io::{AsyncBufRead, AsyncRead, Stream},
+    io::{AsyncBufRead, AsyncRead},
+    stream::Stream,
 };
 
 /// An [`AsyncRead`] and [`AsyncBufRead`] over a [`Stream`] of byte chunks.
@@ -14,7 +15,7 @@ use crate::{
 /// [`lines`](crate::io::AsyncBufReadExt::lines),
 /// [`FramedRead`](crate::io::framed::FramedRead) and the other reader APIs.
 /// Any [`IoBuf`] works as a chunk: `Vec<u8>`, `String`, a
-/// [`PooledBuf`](crate::buf::PooledBuf) from a managed receive, or `Bytes`
+/// `PooledBuf` from a managed receive on Linux, or `Bytes`
 /// with the `bytes` feature.
 ///
 /// Reads copy out of the current chunk and pull the next one when it is used
@@ -24,7 +25,8 @@ use crate::{
 ///
 /// ```
 /// # karmaio::Runtime::new().unwrap().block_on(async {
-/// use karmaio::io::{AsyncBufReadExt, StreamReader, stream};
+/// use karmaio::io::{AsyncBufReadExt, StreamReader};
+/// use karmaio::stream;
 ///
 /// let chunks = stream::iter([Ok::<_, std::io::Error>("one\ntw"), Ok("o\n")]);
 /// let mut reader = StreamReader::new(chunks);

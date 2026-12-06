@@ -3,6 +3,9 @@ use std::path::Path;
 
 use crate::driver::ops::Op;
 
+/// A builder used to create directories in various manners.
+///
+/// This is an async version of [`std::fs::DirBuilder`].
 #[derive(Debug)]
 pub struct DirBuilder {
     #[cfg(unix)]

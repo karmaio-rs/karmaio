@@ -1,13 +1,15 @@
 #![doc = include_str!("../README.md")]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![warn(missing_docs)]
 
 #[macro_use]
 pub(crate) mod macros;
 
 pub mod buf;
-pub mod builder;
+mod builder;
 pub mod io;
 pub mod runtime;
+pub mod stream;
 pub mod time;
 
 #[cfg(feature = "fs")]
@@ -53,7 +55,7 @@ pub use runtime::{JoinError, JoinHandle, Runtime};
 /// Requires the `macros` feature.
 ///
 /// `#[karmaio::main]` builds a [`RuntimeBuilder`] and drives the future with
-/// [`Runtime::block_on`](crate::runtime::local::Runtime::block_on).
+/// [`Runtime::block_on`](crate::runtime::Runtime::block_on).
 /// `#[karmaio::test]` does the same for `#[test]` functions.
 /// Builder methods can be configured via attribute arguments, e.g.
 /// `#[karmaio::main(blocking_threads = 64, driver_capacity = 2048)]`.

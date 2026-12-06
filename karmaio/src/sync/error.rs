@@ -6,8 +6,9 @@
 //!
 //! Both flavours return the same error types, so code that matches on errors
 //! works with [`shared`](super::shared) and [`local`](super::local) alike.
-//! Each flavour also re-exports the types next to the primitives that return
-//! them.
+//! This module is the only public home of these types. Errors for a channel
+//! live in the module named after it, such as [`mpsc::SendError`], and the
+//! semaphore, mutex and read-write lock errors are at the module root.
 
 pub mod broadcast;
 pub mod mpsc;

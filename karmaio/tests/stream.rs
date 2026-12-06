@@ -5,10 +5,7 @@
 
 use std::time::Duration;
 
-use karmaio::io::{
-    Stream, StreamExt,
-    stream::{self, TryStreamExt},
-};
+use karmaio::stream::{self, Stream, StreamExt, TryStreamExt};
 use karmaio::time::{Instant, sleep};
 
 #[karmaio::test]

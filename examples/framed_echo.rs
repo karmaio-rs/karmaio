@@ -14,9 +14,9 @@
 use std::net::SocketAddr;
 
 use karmaio::io::framed::{Framed, LengthDelimitedCodec};
-use karmaio::io::{Sink, Stream};
 use karmaio::net::tcp::TcpListener;
 use karmaio::runtime::spawn_local;
+use karmaio::stream::{Sink, Stream};
 
 #[karmaio::main]
 async fn main() -> std::io::Result<()> {

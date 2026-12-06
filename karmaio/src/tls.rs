@@ -61,8 +61,8 @@ mod engine;
 mod error;
 mod split;
 
-pub mod client;
-pub mod server;
+mod client;
+mod server;
 
 pub use client::{
     OwnedReadHalf as ClientTlsReadHalf, OwnedWriteHalf as ClientTlsWriteHalf, TlsConnector,

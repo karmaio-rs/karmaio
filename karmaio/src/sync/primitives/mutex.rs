@@ -382,7 +382,7 @@ impl<T: ?Sized> Mutex<T> {
     ///
     /// ```
     #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::Mutex;")]
-    #[doc = concat!(" # async fn dox() -> Result<(), ", concat!("karmaio::sync::", flavor_name!()), "::TryLockError> {")]
+    #[doc = concat!(" # async fn dox() -> Result<(), ", "karmaio::sync::error::TryLockError> {")]
     ///
     /// let mutex = Mutex::new(1);
     ///
@@ -433,7 +433,7 @@ impl<T: ?Sized> Mutex<T> {
     /// ```
     #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::Mutex;")]
     #[doc = concat!(" use ", doc_ptr_path!(), ";")]
-    #[doc = concat!(" # async fn dox() -> Result<(), ", concat!("karmaio::sync::", flavor_name!()), "::TryLockError> {")]
+    #[doc = concat!(" # async fn dox() -> Result<(), ", "karmaio::sync::error::TryLockError> {")]
     ///
     #[doc = concat!(" let mutex = ", doc_ptr!(), "::new(Mutex::new(1));")]
     ///

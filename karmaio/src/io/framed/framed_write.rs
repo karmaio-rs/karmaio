@@ -9,7 +9,8 @@ use std::{
 
 use bytes::{Buf, Bytes, BytesMut};
 
-use crate::io::{AsyncWrite, Sink, framed::Encoder, op_slot::OpSlot, write::write_all_tracked};
+use crate::io::{AsyncWrite, framed::Encoder, op_slot::OpSlot, write::write_all_tracked};
+use crate::stream::Sink;
 
 /// Default buffered bytes at which `feed` writes before accepting more.
 const DEFAULT_BACKPRESSURE_BOUNDARY: usize = 8 * 1024;

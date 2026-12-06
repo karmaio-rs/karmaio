@@ -5,7 +5,8 @@ use socket2::SockAddr;
 #[cfg(target_os = "linux")]
 use crate::{
     buf::PooledBuf,
-    io::{AsyncReadManaged, AsyncReadMulti, Stream},
+    io::{AsyncReadManaged, AsyncReadMulti},
+    stream::Stream,
 };
 use crate::{
     buf::{BufResult, IoBuf, IoBufMut, IoVectoredBuf, IoVectoredBufMut},

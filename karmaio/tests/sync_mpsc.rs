@@ -7,8 +7,9 @@ mod mock_task;
 use mock_task::spawn;
 
 flavor_tests! {
-    use karmaio::io::Stream;
-    use sync::mpsc::{self, error::{TryRecvError, TrySendError}};
+    use karmaio::stream::Stream;
+    use karmaio::sync::error::mpsc::{TryRecvError, TrySendError};
+    use sync::mpsc;
 
     #[test]
     fn bounded_send_waits_for_capacity() {

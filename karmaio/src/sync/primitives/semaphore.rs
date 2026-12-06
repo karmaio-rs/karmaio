@@ -62,7 +62,7 @@ use super::{
 /// Basic usage:
 ///
 /// ```
-#[doc = concat!(" use karmaio::sync::", flavor_name!(), "::{Semaphore, TryAcquireError};")]
+#[doc = concat!(" use karmaio::sync::", flavor_name!(), "::Semaphore;\n use karmaio::sync::error::TryAcquireError;")]
 ///
 /// # karmaio::Runtime::new().unwrap().block_on(async {
 /// let semaphore = Semaphore::new(3);
@@ -97,9 +97,9 @@ use super::{
 ///         Self { permits: Semaphore::new(100) }
 ///     }
 ///
-///     async fn write(&self, path: &str, message: &[u8]) -> std::io::Result<()> {
+///     async fn write(&self, path: &str, message: Vec<u8>) -> std::io::Result<()> {
 ///         let _permit = self.permits.acquire().await.unwrap();
-///         karmaio::fs::write(path, message).await
+///         karmaio::fs::write(path, message).await.0
 ///         // The permit is dropped here and becomes available again.
 ///     }
 /// }
@@ -319,7 +319,7 @@ impl Semaphore {
     /// # Examples
     ///
     /// ```
-    #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::{Semaphore, TryAcquireError};")]
+    #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::Semaphore;\n use karmaio::sync::error::TryAcquireError;")]
     ///
     /// # fn main() {
     /// let semaphore = Semaphore::new(2);
@@ -352,7 +352,7 @@ impl Semaphore {
     /// # Examples
     ///
     /// ```
-    #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::{Semaphore, TryAcquireError};")]
+    #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::Semaphore;\n use karmaio::sync::error::TryAcquireError;")]
     ///
     /// # fn main() {
     /// let semaphore = Semaphore::new(4);
@@ -487,7 +487,7 @@ impl Semaphore {
     ///
     /// ```
     #[doc = concat!(" use ", doc_ptr_path!(), ";")]
-    #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::{Semaphore, TryAcquireError};")]
+    #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::Semaphore;\n use karmaio::sync::error::TryAcquireError;")]
     ///
     /// # fn main() {
     #[doc = concat!(" let semaphore = ", doc_ptr!(), "::new(Semaphore::new(2));")]
@@ -524,7 +524,7 @@ impl Semaphore {
     ///
     /// ```
     #[doc = concat!(" use ", doc_ptr_path!(), ";")]
-    #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::{Semaphore, TryAcquireError};")]
+    #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::Semaphore;\n use karmaio::sync::error::TryAcquireError;")]
     ///
     /// # fn main() {
     #[doc = concat!(" let semaphore = ", doc_ptr!(), "::new(Semaphore::new(4));")]
@@ -558,7 +558,7 @@ impl Semaphore {
     /// ```
     #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::Semaphore;")]
     #[doc = concat!(" use ", doc_ptr_path!(), ";")]
-    #[doc = concat!(" use karmaio::sync::", flavor_name!(), "::TryAcquireError;")]
+    #[doc = " use karmaio::sync::error::TryAcquireError;"]
     ///
     /// # karmaio::Runtime::new().unwrap().block_on(async {
     #[doc = concat!(" let semaphore = ", doc_ptr!(), "::new(Semaphore::new(1));")]

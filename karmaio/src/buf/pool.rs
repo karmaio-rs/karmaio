@@ -672,7 +672,7 @@ impl Drop for PooledBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builder::RuntimeBuilder;
+    use crate::RuntimeBuilder;
     use crate::runtime::local::CURRENT_DRIVER;
 
     #[test]

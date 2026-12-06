@@ -1,5 +1,6 @@
-//! Asynchronous streams: the [`Stream`] trait, its [`StreamExt`] extension
-//! methods, and (with the `stream` feature) combinators and constructors.
+//! Asynchronous streams and sinks: the [`Stream`] and [`Sink`] traits, their
+//! [`StreamExt`] and [`SinkExt`] extension methods, and (with the `stream`
+//! feature) stream combinators and constructors.
 //!
 //! [`Stream::next`] is an `async fn`. Combinators keep their own state in the
 //! combinator, never in the `next()` future, so a combinator's `next()` can be
@@ -32,6 +33,8 @@
 //! such results should keep them in the stream rather than in the `next()`
 //! future, as the combinators here do.
 
+mod sink;
+
 #[cfg(feature = "stream")]
 mod buffered;
 #[cfg(feature = "stream")]
@@ -50,6 +53,8 @@ mod take;
 mod timing;
 #[cfg(feature = "stream")]
 mod try_stream;
+
+pub use sink::{Sink, SinkExt};
 
 #[cfg(feature = "stream")]
 pub use buffered::{BufferUnordered, Buffered};

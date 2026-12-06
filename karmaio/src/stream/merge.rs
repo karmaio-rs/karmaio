@@ -7,9 +7,9 @@ use std::{
 };
 
 use super::settle::{Racer, Settle, Stash, race_all};
-use crate::io::Stream;
+use crate::stream::Stream;
 
-/// Stream for [`StreamExt::merge`](crate::io::StreamExt::merge).
+/// Stream for [`StreamExt::merge`](crate::stream::StreamExt::merge).
 #[must_use = "streams do nothing unless polled"]
 pub struct Merge<A: Stream, B> {
     a: A,

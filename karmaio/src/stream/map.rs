@@ -3,9 +3,9 @@
 use std::{fmt, future::Future};
 
 use super::settle::FutSlot;
-use crate::io::Stream;
+use crate::stream::Stream;
 
-/// Stream for [`StreamExt::map`](crate::io::StreamExt::map).
+/// Stream for [`StreamExt::map`](crate::stream::StreamExt::map).
 #[must_use = "streams do nothing unless polled"]
 pub struct Map<S, F> {
     stream: S,
@@ -31,7 +31,7 @@ impl<S: Stream, T, F: FnMut(S::Item) -> T> Stream for Map<S, F> {
     }
 }
 
-/// Stream for [`StreamExt::map_while`](crate::io::StreamExt::map_while).
+/// Stream for [`StreamExt::map_while`](crate::stream::StreamExt::map_while).
 #[must_use = "streams do nothing unless polled"]
 pub struct MapWhile<S, F> {
     stream: S,
@@ -67,7 +67,7 @@ impl<S: Stream, T, F: FnMut(S::Item) -> Option<T>> Stream for MapWhile<S, F> {
     }
 }
 
-/// Stream for [`StreamExt::then`](crate::io::StreamExt::then).
+/// Stream for [`StreamExt::then`](crate::stream::StreamExt::then).
 #[must_use = "streams do nothing unless polled"]
 pub struct Then<S, Fut: Future, F> {
     stream: S,
@@ -112,7 +112,7 @@ where
     }
 }
 
-/// Stream for [`StreamExt::filter`](crate::io::StreamExt::filter).
+/// Stream for [`StreamExt::filter`](crate::stream::StreamExt::filter).
 #[must_use = "streams do nothing unless polled"]
 pub struct Filter<S, F> {
     stream: S,
@@ -143,7 +143,7 @@ impl<S: Stream, F: FnMut(&S::Item) -> bool> Stream for Filter<S, F> {
     }
 }
 
-/// Stream for [`StreamExt::filter_map`](crate::io::StreamExt::filter_map).
+/// Stream for [`StreamExt::filter_map`](crate::stream::StreamExt::filter_map).
 #[must_use = "streams do nothing unless polled"]
 pub struct FilterMap<S, F> {
     stream: S,
@@ -173,7 +173,7 @@ impl<S: Stream, T, F: FnMut(S::Item) -> Option<T>> Stream for FilterMap<S, F> {
     }
 }
 
-/// Stream for [`StreamExt::enumerate`](crate::io::StreamExt::enumerate).
+/// Stream for [`StreamExt::enumerate`](crate::stream::StreamExt::enumerate).
 #[derive(Debug)]
 #[must_use = "streams do nothing unless polled"]
 pub struct Enumerate<S> {
@@ -203,7 +203,7 @@ impl<S: Stream> Stream for Enumerate<S> {
     }
 }
 
-/// Stream for [`StreamExt::inspect`](crate::io::StreamExt::inspect).
+/// Stream for [`StreamExt::inspect`](crate::stream::StreamExt::inspect).
 #[must_use = "streams do nothing unless polled"]
 pub struct Inspect<S, F> {
     stream: S,

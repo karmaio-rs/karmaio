@@ -336,7 +336,7 @@ where
     }
 }
 
-impl<T> crate::io::Stream for JoinSet<T> {
+impl<T> crate::stream::Stream for JoinSet<T> {
     type Item = Result<T, JoinError>;
 
     async fn next(&mut self) -> Option<Self::Item> {

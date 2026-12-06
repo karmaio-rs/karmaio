@@ -5,7 +5,8 @@ use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 #[cfg(target_os = "linux")]
 use crate::{
     buf::PooledBuf,
-    io::{AsyncReadManaged, AsyncReadMulti, Stream},
+    io::{AsyncReadManaged, AsyncReadMulti},
+    stream::Stream,
 };
 use crate::{
     buf::{BufResult, IoBuf, IoBufMut, IoVectoredBuf, IoVectoredBufMut},
@@ -142,7 +143,7 @@ impl TcpStream {
     /// pool is empty. There is **no auto-rearm**: call again after recycling
     /// outstanding [`PooledBuf`] leases if you need more data.
     /// Submission is deferred until the first [`Stream::next`] poll, allowing
-    /// the stream to be wrapped with [`crate::io::StreamExt::with_cancellation`].
+    /// the stream to be wrapped with [`crate::stream::StreamExt::with_cancellation`].
     /// Wrap before that first poll; wrapping later does not attach the existing
     /// request retroactively.
     ///

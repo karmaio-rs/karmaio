@@ -3,7 +3,7 @@
 //! This opens a pidfd for the child with `pidfd_open(2)` and poll it for readability;
 //! when the kernel reports the process has exited the pidfd becomes readable,
 //! we reap it with `Child::wait`.
-//! Falls back to the blocking pool (see [`crate::process::child`])
+//! Falls back to the blocking pool (see [`crate::process::Child`])
 //! when a pidfd cannot be obtained (kernels older than 5.3).
 
 use std::{

@@ -17,7 +17,7 @@ use crate::driver::backends::Operation;
 #[cfg(target_os = "linux")]
 use crate::driver::backends::iouring::UringMultishotOperation;
 #[cfg(target_os = "linux")]
-use crate::io::Stream;
+use crate::stream::Stream;
 
 // Generational op identities live in their own module; re-export so op and
 // backend call sites can keep using `crate::driver::ops::{OpKey, OpTable, ...}`.

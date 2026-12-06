@@ -9,13 +9,16 @@ use std::{
 
 use bytes::BytesMut;
 
-use crate::io::{
-    AsyncRead, Stream,
-    framed::{
-        Decoder,
-        read_buf::{self, ReadLimits},
+use crate::{
+    io::{
+        AsyncRead,
+        framed::{
+            Decoder,
+            read_buf::{self, ReadLimits},
+        },
+        op_slot::OpSlot,
     },
-    op_slot::OpSlot,
+    stream::Stream,
 };
 
 /// The transport and its read buffer, or the read that owns them.

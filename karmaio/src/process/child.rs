@@ -165,7 +165,7 @@ impl Child {
     /// (avoiding the classic pipe-full deadlock) before reaping.
     ///
     /// The streams are drained through the completion driver on the local runtime
-    /// (via [`crate::runtime::local::spawn_local`]) rather than on the
+    /// (via [`crate::runtime::spawn_local`]) rather than on the
     /// blocking pool: the stream handles are `Rc`-backed and therefore not `Send`.
     pub async fn wait_with_output(mut self) -> io::Result<Output> {
         // Drop stdin so the child sees EOF and flushes any buffered output.

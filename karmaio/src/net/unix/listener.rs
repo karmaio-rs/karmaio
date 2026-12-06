@@ -5,7 +5,7 @@ use crate::{driver::helpers::socket::Socket, net::unix::UnixStream};
 #[cfg(target_os = "linux")]
 use crate::driver::helpers::socket::Incoming;
 #[cfg(target_os = "linux")]
-use crate::io::Stream;
+use crate::stream::Stream;
 
 /// A Unix domain socket server listening for connections.
 ///

@@ -15,10 +15,6 @@ use std::{
 
 use crate::process::child::Child;
 
-/// The standard I/O configuration type for a child stream. This is
-/// [`std::process::Stdio`].
-pub type StdioConfig = std::process::Stdio;
-
 /// Builder for spawning a child process, modeled after [`std::process::Command`].
 ///
 /// Each configuration method returns `&mut Self` so calls can be chained. Use
@@ -96,21 +92,21 @@ impl Command {
     }
 
     /// Configures the child's standard input.
-    pub fn stdin(&mut self, cfg: StdioConfig) -> &mut Self {
+    pub fn stdin(&mut self, cfg: Stdio) -> &mut Self {
         self.stdin_set = true;
         self.inner.stdin(cfg);
         self
     }
 
     /// Configures the child's standard output.
-    pub fn stdout(&mut self, cfg: StdioConfig) -> &mut Self {
+    pub fn stdout(&mut self, cfg: Stdio) -> &mut Self {
         self.stdout_set = true;
         self.inner.stdout(cfg);
         self
     }
 
     /// Configures the child's standard error.
-    pub fn stderr(&mut self, cfg: StdioConfig) -> &mut Self {
+    pub fn stderr(&mut self, cfg: Stdio) -> &mut Self {
         self.stderr_set = true;
         self.inner.stderr(cfg);
         self

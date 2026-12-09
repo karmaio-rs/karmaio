@@ -31,6 +31,15 @@ use std::os::windows::io::{AsRawSocket, FromRawSocket, RawSocket};
 ///
 /// Prefer [`TcpStream::close`] so close errors are reported. Dropping the stream
 /// still closes the OS socket synchronously when the last reference is dropped.
+///
+/// # Shutdown
+///
+/// [`AsyncWrite::shutdown`] half-closes the write direction. If the peer has
+/// already reset the connection, for example because it closed with unread
+/// data, the OS can fail `shutdown(2)` with `ENOTCONN`.
+/// That [`NotConnected`](std::io::ErrorKind::NotConnected) error is returned as
+/// `Ok(())`, so a connection that finished cleanly on this side does not report an I/O error.
+/// The inherent [`TcpStream::shutdown`] returns the OS error unchanged.
 pub struct TcpStream {
     pub(super) inner: Socket,
 }
@@ -86,6 +95,11 @@ impl TcpStream {
     ///
     /// This function will cause all pending and future I/O on the specified portions to return
     /// immediately with an appropriate value.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error unchanged, including [`NotConnected`](std::io::ErrorKind::NotConnected) if the peer has already
+    /// reset the connection. [`AsyncWrite::shutdown`] reports `NotConnected` as success instead.
     pub fn shutdown(&self, how: std::net::Shutdown) -> std::io::Result<()> {
         self.inner.shutdown(how)
     }
@@ -255,8 +269,14 @@ impl AsyncWrite for &TcpStream {
         Ok(())
     }
 
+    /// Shuts down the write direction of the connection (half-close).
+    ///
+    /// If the peer has already reset the connection, the OS may report
+    /// `ENOTCONN`. That [`NotConnected`](std::io::ErrorKind::NotConnected)
+    /// error is returned as `Ok(())`, because the write direction is already closed.
+    /// Other errors are returned unchanged.
     async fn shutdown(&mut self) -> std::io::Result<()> {
-        self.inner.shutdown(std::net::Shutdown::Write)
+        self.inner.shutdown_write()
     }
 }
 
@@ -274,8 +294,14 @@ impl AsyncWrite for TcpStream {
         Ok(())
     }
 
+    /// Shuts down the write direction of the connection (half-close).
+    ///
+    /// If the peer has already reset the connection, the OS may report
+    /// `ENOTCONN`. That [`NotConnected`](std::io::ErrorKind::NotConnected)
+    /// error is returned as `Ok(())`, because the write direction is already closed.
+    /// Other errors are returned unchanged.
     async fn shutdown(&mut self) -> std::io::Result<()> {
-        self.inner.shutdown(std::net::Shutdown::Write)
+        self.inner.shutdown_write()
     }
 }
 

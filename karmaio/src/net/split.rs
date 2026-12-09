@@ -126,6 +126,10 @@ impl<T> AsyncReadManaged for OwnedReadHalf<T> {
 /// Dropping the half shuts down the write direction of the connection
 /// (half-close) without invalidating input that is still being received.
 /// Reunite it with a matching read half via [`OwnedWriteHalf::reunite`].
+///
+/// [`AsyncWrite::shutdown`] reports a
+/// [`NotConnected`](std::io::ErrorKind::NotConnected) error from the OS as `Ok(())`,
+/// because it means the peer has already reset the connection and the write direction is closed.
 pub struct OwnedWriteHalf<T> {
     pub(crate) inner: Socket,
     pub(crate) shutdown_on_drop: bool,
@@ -152,8 +156,13 @@ impl<T> AsyncWrite for OwnedWriteHalf<T> {
         Ok(())
     }
 
+    /// Shuts down the write direction of the connection (half-close).
+    ///
+    /// A [`NotConnected`](std::io::ErrorKind::NotConnected) error from the OS,
+    /// which means the peer has already reset the connection, is returned as `Ok(())`.
+    /// Other errors are returned unchanged.
     async fn shutdown(&mut self) -> std::io::Result<()> {
-        self.inner.shutdown(Shutdown::Write)
+        self.inner.shutdown_write()
     }
 }
 

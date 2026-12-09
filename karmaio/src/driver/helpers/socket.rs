@@ -192,6 +192,21 @@ impl Socket {
         self.handle.shutdown(how)
     }
 
+    /// Half-closes the write direction for `AsyncWrite::shutdown` on stream sockets.
+    ///
+    /// `NotConnected` is reported as success: the peer has already reset or
+    /// closed the connection, so the write direction is closed and there is
+    /// nothing left to shut down. Every other error is returned unchanged.
+    pub(crate) fn shutdown_write(&self) -> Result<()> {
+        // When the peer closes with unread data, its kernel sends a RST.
+        // Some platforms then fail a later `shutdown(2)` with `ENOTCONN` even though the local side finished writing cleanly.
+        // The connection is gone, so the half-close the caller asked for already holds.
+        match self.handle.shutdown(std::net::Shutdown::Write) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotConnected => Ok(()),
+            res => res,
+        }
+    }
+
     /// Closes the socket, waiting for in-flight operations to complete.
     ///
     /// Prefer this over dropping when close errors must be observed. Drop still

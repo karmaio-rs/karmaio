@@ -122,9 +122,15 @@ impl Socket {
     ) -> Result<Socket> {
         let socket = socket2::Socket::new(domain, socket_type, None)?;
 
-        socket.set_reuse_address(true)?;
-        #[cfg(unix)]
-        socket.set_reuse_port(true)?;
+        // Only TCP listeners get `SO_REUSEADDR`, so a restarted server can rebind while old connections sit in
+        // `TIME_WAIT`. It is skipped on Windows, where it lets another socket take over the port. Nothing sets
+        // `SO_REUSEPORT` here: sharing a port between sockets must be opt-in (`TcpSocket::set_reuseport`), or a second
+        // server on the same port silently splits traffic with the first. Unix sockets take neither option, and newer
+        // Linux kernels reject `SO_REUSEPORT` on them with `EOPNOTSUPP`.
+        #[cfg(not(windows))]
+        if domain != socket2::Domain::UNIX && socket_type == socket2::Type::STREAM {
+            socket.set_reuse_address(true)?;
+        }
 
         configure_async_socket(&socket)?;
 

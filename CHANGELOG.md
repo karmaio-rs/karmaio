@@ -7,8 +7,13 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 
 ## [Unreleased]
 
+### Changed
+
+- `TcpListener::bind` and `UdpSocket::bind` no longer set `SO_REUSEPORT`, so binding a port that another listener already holds fails with `AddrInUse` instead of silently sharing it. Use `TcpSocket::set_reuseport(true)` before binding to share a TCP port on purpose. `SO_REUSEADDR` is now set only on TCP listeners, and not on Windows, where it lets another socket take over the port.
+
 ### Fixed
 
+- `UnixListener::bind` no longer fails with `EOPNOTSUPP` on Linux kernels that reject `SO_REUSEPORT` on Unix-domain sockets.
 - `AsyncWrite::shutdown` on `TcpStream`, `&TcpStream`, `UnixStream`, `&UnixStream` and their `OwnedWriteHalf` returns `Ok(())` when `shutdown(2)` fails with `ENOTCONN` (`io::ErrorKind::NotConnected`). The OS reports `ENOTCONN` when the peer has already reset or closed the connection, for example by closing with data still unread, so the write direction is already closed. Before this fix, a connection that finished cleanly on this side could end with an I/O error.
 
 ## [0.2.0] - 2026-12-06

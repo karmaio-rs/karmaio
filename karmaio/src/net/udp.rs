@@ -105,6 +105,9 @@ impl UdpSocket {
     /// [`ToSocketAddrs`], such as `"localhost:8080"`. If it resolves to several
     /// addresses, the socket is bound to the first one that works.
     ///
+    /// No address-reuse options are set, so binding an address that another
+    /// socket holds fails.
+    ///
     /// # Errors
     ///
     /// Returns the error from resolving `addr`, or from the last address tried.

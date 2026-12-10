@@ -501,6 +501,23 @@ impl fmt::Debug for BufferPool {
 }
 
 impl PooledBuf {
+    /// An empty buffer that does not belong to any pool slot.
+    ///
+    /// It has no capacity, and dropping it recycles nothing. It stands in for the
+    /// payload of a zero-length datagram, which the kernel can complete without
+    /// selecting a pool buffer.
+    pub(crate) fn empty() -> Self {
+        Self {
+            shared: Weak::new(),
+            ptr: NonNull::dangling(),
+            offset: 0,
+            len: 0,
+            cap: 0,
+            full_cap: 0,
+            buffer_id: 0,
+        }
+    }
+
     /// Restrict this lease to an initialized subrange of its allocation.
     ///
     /// This lets packed kernel results expose their payload without moving it.
@@ -655,6 +672,10 @@ impl IoBufMut for PooledBuf {
 
 impl Drop for PooledBuf {
     fn drop(&mut self) {
+        // An empty buffer owns no allocation, so there is nothing to recycle or free.
+        if self.full_cap == 0 {
+            return;
+        }
         if let Some(shared) = self.shared.upgrade() {
             shared.reset(self.buffer_id, self.ptr);
         } else {
@@ -674,6 +695,19 @@ mod tests {
     use super::*;
     use crate::RuntimeBuilder;
     use crate::runtime::local::CURRENT_DRIVER;
+
+    #[test]
+    fn empty_buffer_owns_no_pool_slot() {
+        let mut buf = PooledBuf::empty();
+        assert!(buf.is_empty());
+        assert!(buf.as_uninit().is_empty());
+        buf.set_view(0..0).unwrap();
+        assert!(buf.set_view(0..1).is_err());
+        assert!(buf.into_vec().is_empty());
+
+        // Dropping one must neither recycle a slot nor free memory.
+        drop(PooledBuf::empty());
+    }
 
     #[test]
     fn take_and_release_recycles_slot() {

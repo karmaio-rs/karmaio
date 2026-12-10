@@ -10,7 +10,7 @@ use std::ptr;
 
 use socket2::SockAddr;
 
-use crate::buf::{BufferPool, SetLen};
+use crate::buf::{BufferPool, PooledBuf, SetLen};
 use crate::driver::backends::iouring::{Submission as UringSubmission, UringOperation};
 use crate::driver::helpers::io_handle::SharedIoHandle;
 use crate::driver::ops::{Completion, Op};
@@ -67,6 +67,21 @@ impl Op<RecvFromManaged> {
     }
 }
 
+/// Resolves the buffer for a successful receive of `n` bytes with completion `flags`.
+///
+/// A zero-length datagram can complete without a selected buffer. There is nothing to lease then, so this
+/// returns an empty buffer that does not belong to the pool. Any other completion without a buffer id is an
+/// error.
+fn completed_buffer(pool: &BufferPool, flags: u32, n: usize) -> io::Result<PooledBuf> {
+    match io_uring::cqueue::buffer_select(flags) {
+        Some(bid) => pool
+            .take(bid)?
+            .ok_or_else(|| io::Error::other("managed recv_from buffer id was not available in the pool")),
+        None if n == 0 => Ok(PooledBuf::empty()),
+        None => Err(io::Error::other("managed recv_from completed without a buffer id")),
+    }
+}
+
 unsafe impl UringOperation for RecvFromManaged {
     type Output = io::Result<RecvDatagram>;
 
@@ -102,14 +117,7 @@ unsafe impl UringOperation for RecvFromManaged {
             }
         };
 
-        let Some(bid) = io_uring::cqueue::buffer_select(completion.flags) else {
-            return Err(io::Error::other("managed recv_from completed without a buffer id"));
-        };
-
-        let mut buf = self
-            .pool
-            .take(bid)?
-            .ok_or_else(|| io::Error::other("managed recv_from buffer id was not available in the pool"))?;
+        let mut buf = completed_buffer(&self.pool, completion.flags, n)?;
         let copied_len = n.min(self.buffer_len);
         // Safety: the kernel initialized the copied portion of the selected buffer.
         unsafe { buf.set_len(copied_len) };
@@ -135,5 +143,80 @@ unsafe impl UringOperation for RecvFromManaged {
         }
 
         Ok(RecvDatagram::new(buf, peer, flags, n))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RuntimeBuilder;
+
+    /// Completion flags that report `bid` as the selected buffer: `IORING_CQE_F_BUFFER` plus the id in the
+    /// upper 16 bits, which is fixed kernel ABI.
+    fn selected(bid: u16) -> u32 {
+        1 | (u32::from(bid) << 16)
+    }
+
+    /// Runs `f` with a two-slot pool from a live runtime.
+    fn with_pool(f: impl FnOnce(&BufferPool)) {
+        let mut rt = RuntimeBuilder::new()
+            .buffer_pool_size(2)
+            .buffer_pool_buffer_len(64)
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let pool = CURRENT_DRIVER
+                .with(|h| h.upgrade().expect("runtime driver").buffer_pool())
+                .expect("buffer pool");
+            f(&pool);
+        });
+    }
+
+    #[test]
+    fn zero_length_completion_without_a_buffer_id_is_an_empty_buffer() {
+        with_pool(|pool| {
+            let buf = completed_buffer(pool, 0, 0).expect("empty datagram");
+            assert!(buf.is_empty());
+            drop(buf);
+
+            // No slot was leased, and dropping the empty buffer did not recycle one.
+            let first = pool.take(0).unwrap().expect("slot 0 untouched");
+            let second = pool.take(1).unwrap().expect("slot 1 untouched");
+            assert!(pool.take(0).unwrap().is_none());
+            first.release();
+            second.release();
+        });
+    }
+
+    #[test]
+    fn non_empty_completion_without_a_buffer_id_is_an_error() {
+        with_pool(|pool| {
+            let error = completed_buffer(pool, 0, 5).expect_err("data without a buffer");
+            assert!(error.to_string().contains("without a buffer id"), "{error}");
+        });
+    }
+
+    #[test]
+    fn selected_buffer_is_leased_even_for_a_zero_length_datagram() {
+        with_pool(|pool| {
+            let buf = completed_buffer(pool, selected(1), 0).expect("selected buffer");
+            assert!(buf.is_empty());
+            assert!(
+                pool.take(1).unwrap().is_none(),
+                "slot 1 is leased until the buffer drops"
+            );
+            drop(buf);
+            pool.take(1).unwrap().expect("slot 1 recycled").release();
+        });
+    }
+
+    #[test]
+    fn selected_buffer_that_is_already_leased_is_an_error() {
+        with_pool(|pool| {
+            let held = pool.take(0).unwrap().expect("slot 0");
+            let error = completed_buffer(pool, selected(0), 3).expect_err("buffer already leased");
+            assert!(error.to_string().contains("not available"), "{error}");
+            held.release();
+        });
     }
 }

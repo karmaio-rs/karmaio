@@ -119,11 +119,15 @@ unsafe impl UringMultishotOperation for RecvFromMulti {
     fn submit(&mut self) -> UringSubmission {
         use io_uring::{opcode, types};
 
+        // `MSG_TRUNC` makes the kernel report the datagram's real length in the
+        // output header. Without it that length is the number of bytes copied,
+        // so a truncated datagram would look complete.
         opcode::RecvMsgMulti::new(
             types::Fd(self.io_handle.raw_fd()),
             self.msghdr.as_ref() as *const _,
             self.buffer_group,
         )
+        .flags(libc::MSG_TRUNC as u32)
         .build()
     }
 

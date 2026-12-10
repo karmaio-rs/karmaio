@@ -77,6 +77,12 @@ impl TcpListener {
     /// [`ToSocketAddrs`], such as `"localhost:8080"`. If it resolves to several
     /// addresses, the listener is bound to the first one that works.
     ///
+    /// `SO_REUSEADDR` is set on Unix, so a restarted server can rebind while old
+    /// connections are in `TIME_WAIT`. `SO_REUSEPORT` is not set, so binding a
+    /// port that another listener holds fails. To share a port between
+    /// listeners on Unix, use [`TcpSocket`](super::TcpSocket) and call
+    /// `set_reuseport(true)` on it before binding.
+    ///
     /// # Errors
     ///
     /// Returns the error from resolving `addr`, or from the last address tried.

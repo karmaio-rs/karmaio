@@ -155,7 +155,10 @@ impl UdpSocket {
     ///
     /// Returns the error from resolving `addr`, or from the last address tried.
     pub async fn connect<A: ToSocketAddrs>(&self, addr: A) -> std::io::Result<()> {
-        each_addr(addr, async |addr| self.inner.connect(SockAddr::from(addr)).await).await
+        each_addr(addr, async |addr| {
+            self.inner.connect_datagram(SockAddr::from(addr)).await
+        })
+        .await
     }
 
     /// Sends data on the connected socket

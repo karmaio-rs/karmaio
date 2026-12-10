@@ -194,6 +194,57 @@ impl Completion {
             Ok(n)
         }
     }
+
+    /// Like [`bytes_transferred`](Self::bytes_transferred), for a read from a file or a pipe.
+    ///
+    /// Windows reports the end of the data as an error instead of a zero-byte read. A read at or past the end of a
+    /// file fails with `ERROR_HANDLE_EOF`, and a read from a pipe whose writer has closed fails with
+    /// `ERROR_BROKEN_PIPE`. Both complete with zero bytes here, as they do on other platforms and in the standard
+    /// library.
+    pub(crate) fn bytes_read(self, capacity: usize) -> io::Result<usize> {
+        #[cfg(windows)]
+        if self.result.as_ref().is_err_and(is_end_of_data) {
+            return Ok(0);
+        }
+        self.bytes_transferred(capacity)
+    }
+}
+
+/// Whether a Windows read error means there is no more data to read.
+#[cfg(windows)]
+fn is_end_of_data(err: &io::Error) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_HANDLE_EOF};
+
+    matches!(
+        err.raw_os_error(),
+        Some(code) if code == ERROR_BROKEN_PIPE as i32 || code == ERROR_HANDLE_EOF as i32
+    )
+}
+
+#[cfg(all(test, windows))]
+mod end_of_data_tests {
+    use super::*;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_HANDLE_EOF};
+
+    fn failed(code: u32) -> Completion {
+        Completion::new(Err(io::Error::from_raw_os_error(code as i32)))
+    }
+
+    #[test]
+    fn a_closed_pipe_and_the_end_of_a_file_read_zero_bytes() {
+        assert_eq!(failed(ERROR_BROKEN_PIPE).bytes_read(16).unwrap(), 0);
+        assert_eq!(failed(ERROR_HANDLE_EOF).bytes_read(16).unwrap(), 0);
+    }
+
+    #[test]
+    fn other_errors_and_byte_counts_are_unchanged() {
+        assert_eq!(
+            failed(ERROR_ACCESS_DENIED).bytes_read(16).unwrap_err().raw_os_error(),
+            Some(ERROR_ACCESS_DENIED as i32)
+        );
+        assert_eq!(Completion::new(Ok(5)).bytes_read(16).unwrap(), 5);
+        assert!(Completion::new(Ok(32)).bytes_read(16).is_err());
+    }
 }
 
 /// Work deferred until the driver releases its `RefCell` borrow of the backend.

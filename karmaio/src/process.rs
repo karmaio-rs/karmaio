@@ -34,15 +34,53 @@ mod tests {
 
     use super::*;
 
+    /// Runs `script` with the platform shell: `sh -c` on Unix, `cmd /C` on Windows.
+    fn shell(script: &str) -> Command {
+        #[cfg(unix)]
+        let (program, flag) = ("sh", "-c");
+        #[cfg(windows)]
+        let (program, flag) = ("cmd", "/C");
+        let mut command = Command::new(program);
+        command.arg(flag).arg(script);
+        command
+    }
+
+    /// A command that runs for about `seconds` seconds. Windows has no `sleep`, so it pings the loopback address,
+    /// which waits a second between replies.
+    fn sleep_command(seconds: u32) -> Command {
+        #[cfg(unix)]
+        let command = {
+            let mut command = Command::new("sleep");
+            command.arg(seconds.to_string());
+            command
+        };
+        #[cfg(windows)]
+        let command = {
+            let mut command = Command::new("ping");
+            command.args(["-n", &(seconds + 1).to_string(), "127.0.0.1"]);
+            command
+        };
+        command
+    }
+
+    /// A command that copies its stdin to its stdout. On Windows `findstr "^"` matches, and so echoes, every line.
+    fn cat_command() -> Command {
+        #[cfg(unix)]
+        let command = Command::new("cat");
+        #[cfg(windows)]
+        let command = {
+            let mut command = Command::new("findstr");
+            command.arg("^");
+            command
+        };
+        command
+    }
+
     #[test]
     fn command_output_captures_stdout() {
         let mut rt = Runtime::new().expect("runtime start");
         rt.block_on(async {
-            let output = Command::new("echo")
-                .arg("hello-karmaio")
-                .output()
-                .await
-                .expect("spawn echo");
+            let output = shell("echo hello-karmaio").output().await.expect("spawn shell");
             assert!(output.status.success());
             let text = String::from_utf8_lossy(&output.stdout);
             assert!(text.contains("hello-karmaio"), "got: {text:?}");
@@ -53,12 +91,7 @@ mod tests {
     fn wait_returns_exit_code() {
         let mut rt = Runtime::new().expect("runtime start");
         rt.block_on(async {
-            let status = Command::new("sh")
-                .arg("-c")
-                .arg("exit 7")
-                .status()
-                .await
-                .expect("spawn sh");
+            let status = shell("exit 7").status().await.expect("spawn shell");
             assert_eq!(status.code(), Some(7));
         });
     }
@@ -67,7 +100,7 @@ mod tests {
     fn try_wait_then_wait() {
         let mut rt = Runtime::new().expect("runtime start");
         rt.block_on(async {
-            let mut child = Command::new("sleep").arg("1").spawn().expect("spawn sleep");
+            let mut child = sleep_command(1).spawn().expect("spawn sleep");
             // Immediately the child is likely still running.
             let early = child.try_wait().expect("try_wait");
             assert!(early.is_none(), "sleep should still be running");
@@ -80,7 +113,7 @@ mod tests {
     fn kill_terminates_child() {
         let mut rt = Runtime::new().expect("runtime start");
         rt.block_on(async {
-            let mut child = Command::new("sleep").arg("30").spawn().expect("spawn sleep");
+            let mut child = sleep_command(30).spawn().expect("spawn sleep");
             // The child should still be alive right after spawn.
             assert!(child.try_wait().expect("try_wait").is_none());
             child.kill().expect("kill");
@@ -94,7 +127,7 @@ mod tests {
     fn piped_stdin_stdout_roundtrip() {
         let mut rt = Runtime::new().expect("runtime start");
         rt.block_on(async {
-            let mut cmd = Command::new("cat");
+            let mut cmd = cat_command();
             cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
             let mut child = cmd.spawn().expect("spawn cat");
 
@@ -120,13 +153,13 @@ mod tests {
     fn kill_on_drop_stops_child() {
         let mut rt = Runtime::new().expect("runtime start");
         rt.block_on(async {
-            let mut cmd = Command::new("sleep");
-            cmd.arg("30").kill_on_drop(true);
+            let mut cmd = sleep_command(30);
+            cmd.kill_on_drop(true);
             let child = cmd.spawn().expect("spawn sleep");
             // Dropping the handle (with kill_on_drop) should terminate it.
             drop(child);
             // Give the signal a moment, then confirm a fresh echo still works.
-            let status = Command::new("true").status().await.expect("true");
+            let status = shell("exit 0").status().await.expect("exit 0");
             assert!(status.success());
         });
     }

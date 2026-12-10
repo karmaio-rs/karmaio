@@ -6,7 +6,7 @@
 
 #![cfg(all(feature = "macros", feature = "net"))]
 
-use std::{io::ErrorKind, net::Shutdown, net::SocketAddr};
+use std::{io::ErrorKind, net::SocketAddr};
 
 use karmaio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use karmaio::net::tcp::{TcpListener, TcpStream};
@@ -48,7 +48,7 @@ async fn tcp_shutdown_after_peer_reset_is_ok() {
     // The raw shutdown(2) really fails here, so the test exercises the mapping.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     assert_eq!(
-        stream.shutdown(Shutdown::Write).unwrap_err().kind(),
+        stream.shutdown(std::net::Shutdown::Write).unwrap_err().kind(),
         ErrorKind::NotConnected
     );
 

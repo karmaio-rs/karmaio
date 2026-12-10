@@ -126,7 +126,10 @@ async fn timeout_keeps_a_stored_future_running_across_calls() {
 async fn take_until_stops_when_the_future_completes() {
     let ticks = karmaio::time::interval(Duration::from_millis(5));
     let taken = ticks.take_until(sleep(Duration::from_millis(28))).count().await;
-    assert!((5..=7).contains(&taken), "took {taken} ticks");
+    // Windows timers fire on a system tick of about 15.6 ms, so a 5 ms interval produces fewer ticks there. The upper
+    // bound still shows that the stream ended when the future completed.
+    let at_least = if cfg!(windows) { 2 } else { 5 };
+    assert!((at_least..=7).contains(&taken), "took {taken} ticks");
 }
 
 #[karmaio::test]

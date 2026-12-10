@@ -133,7 +133,7 @@ unsafe impl<B: IoBufMut> IocpOperation for ReadAt<B> {
 impl<B: IoBufMut> ReadAt<B> {
     fn finish(mut self, completion: super::Completion) -> BufResult<usize, B> {
         let capacity = self.buf.as_uninit().len();
-        match completion.bytes_transferred(capacity) {
+        match completion.bytes_read(capacity) {
             Ok(n) => {
                 // Safety: the platform wrote at most `capacity` bytes into the buffer.
                 unsafe {

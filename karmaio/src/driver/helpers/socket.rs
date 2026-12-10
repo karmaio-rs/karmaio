@@ -158,6 +158,22 @@ impl Socket {
         op.await
     }
 
+    /// Sets the default peer of a datagram socket.
+    ///
+    /// This only records the address, so it never waits. On Windows it is a plain `connect` call, because the
+    /// `ConnectEx` call behind [`connect`](Self::connect) works only on stream sockets and fails with
+    /// `WSAEINVAL` for a datagram socket.
+    pub(crate) async fn connect_datagram(&self, socket_addr: socket2::SockAddr) -> Result<()> {
+        #[cfg(windows)]
+        {
+            self.handle.connect(&socket_addr)
+        }
+        #[cfg(not(windows))]
+        {
+            self.connect(socket_addr).await
+        }
+    }
+
     /// Accepts a new incoming connection.
     pub(crate) async fn accept(&self) -> Result<(Self, Option<SocketAddr>)> {
         let op = Op::accept(&self.handle)?;

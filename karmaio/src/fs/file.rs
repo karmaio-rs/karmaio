@@ -162,6 +162,13 @@ impl File {
     ///
     /// Unlike [`Clone`], this duplicates the OS handle. Both handles still
     /// share the operating system's file description and cursor state.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// On Windows this fails with `ERROR_INVALID_PARAMETER`. A file can be
+    /// associated with an I/O completion port only once, and a duplicated
+    /// handle shares that association with the original, so it cannot be
+    /// attached again. Use [`Clone`] to share a file instead.
     pub async fn try_clone(&self) -> std::io::Result<Self> {
         Self::from_std(self.handle.try_clone()?)
     }
@@ -187,6 +194,14 @@ impl File {
 
 impl File {
     /// Creates a Karmaio file from a standard-library file.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// On Windows the file is associated with the runtime's I/O completion
+    /// port, which can happen only once per file. This fails with
+    /// `ERROR_INVALID_PARAMETER` for a file that is already associated, such
+    /// as one that came from [`File::into_std`] or [`File::try_into_std`], or
+    /// a duplicate of one. It must also have been opened for overlapped I/O.
     pub fn from_std(file: std::fs::File) -> std::io::Result<Self> {
         Ok(Self {
             handle: AttachedHandle::new(file)?,

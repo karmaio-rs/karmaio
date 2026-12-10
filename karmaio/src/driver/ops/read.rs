@@ -148,7 +148,7 @@ unsafe impl<T: AsRawHandle + 'static, B: IoBufMut + 'static> IocpOperation for R
 impl<T, B: IoBufMut> Read<T, B> {
     fn finish(mut self, completion: Completion) -> BufResult<usize, B> {
         let capacity = self.buf.as_uninit().len();
-        match completion.bytes_transferred(capacity) {
+        match completion.bytes_read(capacity) {
             Ok(n) => {
                 // Safety: the platform wrote at most `capacity` bytes into the buffer.
                 unsafe {

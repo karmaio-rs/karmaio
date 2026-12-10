@@ -312,12 +312,22 @@ fn file_interoperability_and_shared_writes() -> io::Result<()> {
         };
         drop(shared_clone);
 
-        let duplicate = file.try_clone().await?;
-        let std_file = file.try_into_std().expect("unique file should unwrap");
-        let file = fs::File::from_std(std_file)?;
-        assert_eq!(file.metadata().await?.len(), 6);
-        drop(file.into_std().await);
-        drop(duplicate.into_std().await);
+        // Windows associates a file with the completion port only once, so a duplicate, or a standard library file
+        // that is wrapped again, cannot be attached there.
+        #[cfg(not(windows))]
+        {
+            let duplicate = file.try_clone().await?;
+            let std_file = file.try_into_std().expect("unique file should unwrap");
+            let file = fs::File::from_std(std_file)?;
+            assert_eq!(file.metadata().await?.len(), 6);
+            drop(file.into_std().await);
+            drop(duplicate.into_std().await);
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(file.metadata().await?.len(), 6);
+            drop(file.into_std().await);
+        }
         Ok(())
     })
 }

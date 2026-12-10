@@ -3,7 +3,7 @@ resolver = "3"
 members = ["karmaio", "karmaio-macros", "examples"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 authors = ["Tarak Sharma <tarak@taraksharma.com>"]
 edition = "2024"
 rust-version = "1.95"

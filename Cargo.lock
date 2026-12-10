@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "karmaio"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "io-uring",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "karmaio-macros"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proc-macro2",
  "quote",

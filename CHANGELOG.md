@@ -7,14 +7,18 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-10
+
+Bug fixes for 0.2.0. One change affects how sockets share ports; see below.
+
 ### Changed
 
-- `TcpListener::bind` and `UdpSocket::bind` no longer set `SO_REUSEPORT`, so binding a port that another listener already holds fails with `AddrInUse` instead of silently sharing it. Use `TcpSocket::set_reuseport(true)` before binding to share a TCP port on purpose. `SO_REUSEADDR` is now set only on TCP listeners, and not on Windows, where it lets another socket take over the port.
+- `TcpListener::bind` and `UdpSocket::bind` no longer set `SO_REUSEPORT`, so binding a port that another socket holds fails with `AddrInUse`. To share a TCP port on purpose, call `TcpSocket::set_reuseport(true)` before binding. `SO_REUSEADDR` is now set only on TCP sockets, and not on Windows.
 
 ### Fixed
 
-- `UnixListener::bind` no longer fails with `EOPNOTSUPP` on Linux kernels that reject `SO_REUSEPORT` on Unix-domain sockets.
-- `AsyncWrite::shutdown` on `TcpStream`, `&TcpStream`, `UnixStream`, `&UnixStream` and their `OwnedWriteHalf` returns `Ok(())` when `shutdown(2)` fails with `ENOTCONN` (`io::ErrorKind::NotConnected`). The OS reports `ENOTCONN` when the peer has already reset or closed the connection, for example by closing with data still unread, so the write direction is already closed. Before this fix, a connection that finished cleanly on this side could end with an I/O error.
+- `AsyncWrite::shutdown` on TCP and Unix streams returns `Ok(())` when the peer has already closed or reset the connection (`ENOTCONN`).
+- On Windows, reads at the end of a file or from a pipe whose writer has closed return `Ok(0)`.
 
 ## [0.2.0] - 2026-12-06
 
@@ -155,7 +159,8 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 - Feature-gated filesystem, networking, process, signal, and attribute-macro APIs.
 - Linux io_uring managed-buffer and multishot accept/receive APIs.
 
-[Unreleased]: https://github.com/karmaio-rs/karmaio/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/karmaio-rs/karmaio/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.2.1
 [0.2.0]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.2.0
 [0.1.1]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.1.1
 [0.1.0-alpha.1]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.1.0-alpha.1

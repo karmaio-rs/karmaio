@@ -208,6 +208,24 @@ fn cancellation_after(duration: Duration) -> karmaio::runtime::CancellationToken
     token
 }
 
+/// A token that is cancelled once the transport write has started blocking, instead of after a fixed delay.
+///
+/// A fixed delay races the peer's record: the test cancels the read if that record has not arrived in time. Linux
+/// holds a small segment back until the previous one is acknowledged (Nagle's algorithm against delayed ACKs), which
+/// takes tens of milliseconds, so a 20 ms delay can fire before the read sees any data.
+fn cancellation_when_write_blocks(control: &Rc<BlockControl>) -> karmaio::runtime::CancellationToken {
+    let source = CancellationSource::new();
+    let token = source.token();
+    let control = control.clone();
+    spawn_local(async move {
+        while control.calls.get() == 0 {
+            sleep(Duration::from_millis(1)).await;
+        }
+        source.cancel();
+    });
+    token
+}
+
 async fn poll_pending_once<F: Future>(mut future: Pin<&mut F>) {
     poll_fn(|context| match future.as_mut().poll(context) {
         Poll::Pending => Poll::Ready(()),
@@ -454,10 +472,12 @@ async fn cancel_read_generated_key_update_write_returns_the_read_buffer() {
 
     let buffer = Vec::with_capacity(32);
     let pointer = buffer.as_ptr();
-    let BufResult(result, buffer) = stream
+    let read = stream
         .read(buffer)
-        .with_cancellation(cancellation_after(Duration::from_millis(20)))
-        .await;
+        .with_cancellation(cancellation_when_write_blocks(&control));
+    let BufResult(result, buffer) = timeout(Duration::from_secs(10), read)
+        .await
+        .expect("the read never reached the blocked key update write");
     assert!(is_operation_canceled(result.as_ref().unwrap_err()), "{result:?}");
     assert_eq!(buffer.as_ptr(), pointer);
     assert_eq!(control.calls.get(), 1);
@@ -506,20 +526,24 @@ async fn cancel_fatal_alert_drain_preserves_the_protocol_error() {
 
     let buffer = Vec::with_capacity(32);
     let pointer = buffer.as_ptr();
-    let BufResult(result, buffer) = stream
+    let read = stream
         .read(buffer)
-        .with_cancellation(cancellation_after(Duration::from_millis(20)))
-        .await;
+        .with_cancellation(cancellation_when_write_blocks(&control));
+    let BufResult(result, buffer) = timeout(Duration::from_secs(10), read)
+        .await
+        .expect("the read never reached the blocked alert write");
     let error = result.unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-    assert!(!is_operation_canceled(&error));
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error:?}");
+    assert!(!is_operation_canceled(&error), "{error:?}");
     assert_eq!(buffer.as_ptr(), pointer);
     assert_eq!(control.calls.get(), 1);
 
     let BufResult(result, _) = stream.read(Vec::with_capacity(1)).await;
-    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    let error = result.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error:?}");
     let BufResult(result, _) = stream.write(vec![1]).await;
-    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    let error = result.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error:?}");
     server_task.abort();
 }
 

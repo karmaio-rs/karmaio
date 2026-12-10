@@ -1308,7 +1308,10 @@ mod tests {
 
         backend.cancel_op(key);
 
-        match backend.ops.get_mut(key) {
+        // No SQE backs this slot, so no CQE will ever retire it. Take it out of
+        // the table before asserting: otherwise dropping the backend, including
+        // during a panic, waits forever for that CQE.
+        match backend.ops.remove(key) {
             Some(State::Oneshot(OneshotState::Canceling {
                 observer: CancelObserver::Pending,
                 ..

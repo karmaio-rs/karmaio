@@ -211,7 +211,7 @@ async fn tcp_incoming_capacity_closes_overflow_and_ends_stream() {
         Ok(_) => panic!("capacity must terminate the request"),
         Err(error) => error,
     };
-    assert_eq!(error.kind(), std::io::ErrorKind::OutOfMemory);
+    assert_eq!(error.kind(), std::io::ErrorKind::ResourceBusy);
     assert!(incoming.next().await.is_none());
 
     drop(clients.join().expect("client thread"));

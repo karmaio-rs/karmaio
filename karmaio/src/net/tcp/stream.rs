@@ -15,6 +15,7 @@ use crate::{
     net::{
         ToSocketAddrs, each_addr,
         split::{OwnedReadHalf, OwnedWriteHalf, ReadHalf, WriteHalf, split},
+        tcp::TcpKeepalive,
     },
 };
 
@@ -112,6 +113,11 @@ impl TcpStream {
     /// thereby avoiding the frequent sending of small packets.
     pub fn set_nodelay(&self, nodelay: bool) -> std::io::Result<()> {
         self.inner.set_nodelay(nodelay)
+    }
+
+    /// Enables `SO_KEEPALIVE` on this socket and sets when probes are sent.
+    pub fn set_tcp_keepalive(&self, keepalive: &TcpKeepalive) -> std::io::Result<()> {
+        keepalive.apply(&self.inner.handle)
     }
 
     /// Returns the socket address of the local half of this TCP connection.

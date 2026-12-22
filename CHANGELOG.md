@@ -7,6 +7,10 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 
 ## [Unreleased]
 
+### Added
+
+- `net::tcp::TcpKeepalive` with `set_tcp_keepalive` on `TcpStream` and `TcpSocket`, to choose when TCP keepalive probes are sent.
+
 ## [0.2.1] - 2026-12-10
 
 Bug fixes for 0.2.0. One change affects how sockets share ports; see below.

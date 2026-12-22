@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use crate::driver::helpers::socket::Socket;
-use crate::net::tcp::{TcpListener, TcpStream};
+use crate::net::tcp::{TcpKeepalive, TcpListener, TcpStream};
 
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
@@ -140,6 +140,11 @@ impl TcpSocket {
     /// Gets the value of the `SO_KEEPALIVE` option on this socket.
     pub fn keepalive(&self) -> std::io::Result<bool> {
         self.inner.handle.keepalive()
+    }
+
+    /// Enables `SO_KEEPALIVE` on this socket and sets when probes are sent.
+    pub fn set_tcp_keepalive(&self, keepalive: &TcpKeepalive) -> std::io::Result<()> {
+        keepalive.apply(&self.inner.handle)
     }
 
     /// Sets the value of `SO_LINGER` on this socket.

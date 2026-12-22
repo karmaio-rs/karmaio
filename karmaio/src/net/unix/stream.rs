@@ -1,3 +1,4 @@
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
 
 use socket2::SockAddr;
@@ -246,6 +247,12 @@ impl AsyncWrite for UnixStream {
     /// Other errors are returned unchanged.
     async fn shutdown(&mut self) -> std::io::Result<()> {
         self.inner.shutdown_write()
+    }
+}
+
+impl AsFd for UnixStream {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.inner.as_fd()
     }
 }
 

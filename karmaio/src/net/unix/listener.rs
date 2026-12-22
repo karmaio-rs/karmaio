@@ -1,3 +1,4 @@
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
 
 use crate::{driver::helpers::socket::Socket, net::unix::UnixStream};
@@ -107,5 +108,11 @@ impl UnixListener {
         Ok(UnixIncoming {
             inner: self.inner.incoming()?,
         })
+    }
+}
+
+impl AsFd for UnixListener {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.inner.as_fd()
     }
 }

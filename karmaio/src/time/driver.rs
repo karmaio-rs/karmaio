@@ -20,6 +20,8 @@ pub(crate) struct TimerKey {
 pub(crate) struct Timer {
     key: u64,
     wheel: std::collections::BTreeMap<TimerKey, Waker>,
+    /// The time up to which expired timers have been removed.
+    expired_until: Option<Instant>,
 }
 
 impl Timer {
@@ -27,11 +29,8 @@ impl Timer {
         Self {
             key: 0,
             wheel: std::collections::BTreeMap::default(),
+            expired_until: None,
         }
-    }
-
-    pub(crate) fn is_completed(&self, key: &TimerKey) -> bool {
-        !self.wheel.contains_key(key)
     }
 
     /// Insert a new timer. Returns `None` if the deadline is already in the past.
@@ -51,14 +50,6 @@ impl Timer {
         Some(key)
     }
 
-    pub(crate) fn update_waker(&mut self, key: &TimerKey, waker: &Waker) {
-        if let Some(w) = self.wheel.get_mut(key)
-            && !waker.will_wake(w)
-        {
-            *w = waker.clone();
-        }
-    }
-
     pub(crate) fn cancel(&mut self, key: &TimerKey) {
         self.wheel.remove(key);
     }
@@ -74,6 +65,7 @@ impl Timer {
     /// Wake all timers that have reached their deadline.
     pub(crate) fn wake(&mut self) {
         let now = Instant::now();
+        self.expired_until = Some(now);
 
         // Pop expired entries from the front of the sorted BTreeMap one at a time.
         // This avoids the allocation that `split_off` + `replace` would require on every tick.
@@ -95,13 +87,24 @@ impl Timer {
         self.wheel.clear();
     }
 
-    pub(crate) fn poll_timer(&mut self, cx: &mut Context<'_>, key: &TimerKey) -> Poll<()> {
-        if self.is_completed(key) {
-            Poll::Ready(())
-        } else {
-            self.update_waker(key, cx.waker());
-            Poll::Pending
+    /// Polls a timer. `last` is the waker of its last poll.
+    pub(crate) fn poll_timer(&mut self, cx: &mut Context<'_>, key: &TimerKey, last: &mut Option<Waker>) -> Poll<()> {
+        // Most polls come from something else in the same task. A timer that is
+        // not due is still in the wheel, with the same waker, so skip the search.
+        if self.expired_until.is_none_or(|expired| key.deadline > expired)
+            && last.as_ref().is_some_and(|last| last.will_wake(cx.waker()))
+        {
+            return Poll::Pending;
         }
+        // An expired timer has left the wheel.
+        let Some(registered) = self.wheel.get_mut(key) else {
+            return Poll::Ready(());
+        };
+        if !cx.waker().will_wake(registered) {
+            *registered = cx.waker().clone();
+        }
+        *last = Some(cx.waker().clone());
+        Poll::Pending
     }
 }
 
@@ -129,6 +132,7 @@ where
 /// nor `Sync`.
 pub(crate) struct TimerFuture {
     key: TimerKey,
+    waker: Option<Waker>,
     _local: PhantomData<*const ()>,
 }
 
@@ -136,6 +140,7 @@ impl TimerFuture {
     pub(crate) fn new(key: TimerKey) -> Self {
         Self {
             key,
+            waker: None,
             _local: PhantomData,
         }
     }
@@ -144,8 +149,9 @@ impl TimerFuture {
 impl Future for TimerFuture {
     type Output = ();
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        with_timer_or_panic(|timer| timer.poll_timer(cx, &self.key))
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = &mut *self;
+        with_timer_or_panic(|timer| timer.poll_timer(cx, &this.key, &mut this.waker))
     }
 }
 
@@ -185,6 +191,37 @@ assert_not_impl!(TimerFuture, Sync);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_polled_timer_follows_a_new_waker_and_completes_once_expired() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        struct Count(AtomicUsize);
+        impl std::task::Wake for Count {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let counts = [(); 2].map(|()| Arc::new(Count(AtomicUsize::new(0))));
+        let wakers = counts.each_ref().map(|count| Waker::from(Arc::clone(count)));
+
+        let mut timer = Timer::new();
+        let deadline = Instant::now() + std::time::Duration::from_millis(5);
+        let key = timer.insert(deadline).unwrap();
+        let mut last = None;
+        for waker in [&wakers[0], &wakers[0], &wakers[1], &wakers[1]] {
+            let mut cx = Context::from_waker(waker);
+            assert!(timer.poll_timer(&mut cx, &key, &mut last).is_pending());
+            timer.wake();
+        }
+        std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        timer.wake();
+        assert_eq!(counts.each_ref().map(|count| count.0.load(Ordering::Relaxed)), [0, 1]);
+        let mut cx = Context::from_waker(&wakers[1]);
+        assert!(timer.poll_timer(&mut cx, &key, &mut last).is_ready());
+    }
 
     #[test]
     fn min_timeout_returns_nearest_deadline() {

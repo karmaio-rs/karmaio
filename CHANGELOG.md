@@ -12,6 +12,12 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 - `net::tcp::TcpKeepalive` with `set_tcp_keepalive` on `TcpStream` and `TcpSocket`, to choose when TCP keepalive probes are sent.
 - `AsFd` (Unix) and `AsSocket` (Windows) for the TCP, UDP and Unix socket types. With them, `socket2::SockRef` can set socket options that Karmaio does not wrap.
 
+### Changed
+
+- On Linux, the io_uring instance is set up for a single thread that collects its own completions, so the kernel no longer interrupts it for each one. This helps most with many busy connections. Kernels before 6.0 use the previous setup.
+- Reads, writes and other operations cost less CPU time, most of all inside cancellation scopes and with timers running. Tracking an operation in a scope no longer hashes or allocates, and waking a task or sending a vectored message takes fewer allocations.
+- On Linux, idle connections no longer slow down busy ones. Each turn of the driver used to look at every operation in flight.
+
 ## [0.2.1] - 2026-12-10
 
 Bug fixes for 0.2.0. One change affects how sockets share ports; see below.

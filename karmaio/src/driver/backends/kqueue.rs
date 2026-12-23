@@ -882,7 +882,7 @@ impl KqueueBackend {
             if let Some(slot) = self.ops.get_mut(key) {
                 let (should_drop, waker, cleanup) = slot.state.complete(completion);
                 if let Some(waker) = waker {
-                    deferred.push(DeferredAction::new(move || waker.wake()));
+                    deferred.push(DeferredAction::Wake(waker));
                 }
                 if let Some(cleanup) = cleanup {
                     deferred.push(cleanup);
@@ -955,7 +955,7 @@ impl KqueueBackend {
             KqueueReadyAction::CompleteSocketError => slot.state.complete(socket_error_completion(fd)),
         };
         if let Some(waker) = waker {
-            deferred.push(DeferredAction::new(move || waker.wake()));
+            deferred.push(DeferredAction::Wake(waker));
         }
         if let Some(cleanup) = cleanup {
             deferred.push(cleanup);

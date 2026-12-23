@@ -2,7 +2,7 @@ use std::{
     future::Future,
     io,
     pin::Pin,
-    task::{Context, Poll},
+    task::{Context, Poll, Waker},
 };
 
 #[cfg(not(target_os = "linux"))]
@@ -251,16 +251,22 @@ mod end_of_data_tests {
 ///
 /// Completing an operation or waking a task may run arbitrary user code, so it
 /// must not happen while the backend is mutably borrowed through the driver.
-pub(crate) struct DeferredAction(Option<Box<dyn FnOnce() + 'static>>);
+pub(crate) enum DeferredAction {
+    /// Wakes the task that waits for an operation. Every completion that is
+    /// waited for ends in one of these, so it does not allocate.
+    Wake(Waker),
+    Run(Box<dyn FnOnce()>),
+}
 
 impl DeferredAction {
     pub(crate) fn new(action: impl FnOnce() + 'static) -> Self {
-        Self(Some(Box::new(action)))
+        Self::Run(Box::new(action))
     }
 
-    pub(crate) fn run(mut self) {
-        if let Some(action) = self.0.take() {
-            action();
+    pub(crate) fn run(self) {
+        match self {
+            Self::Wake(waker) => waker.wake(),
+            Self::Run(action) => action(),
         }
     }
 

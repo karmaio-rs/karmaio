@@ -697,7 +697,7 @@ impl IocpBackend {
             if let Some(slot) = self.ops.get_mut(key) {
                 let (should_drop, waker, cleanup) = slot.state.complete(completion);
                 if let Some(waker) = waker {
-                    deferred.push(DeferredAction::new(move || waker.wake()));
+                    deferred.push(DeferredAction::Wake(waker));
                 }
                 if let Some(cleanup) = cleanup {
                     deferred.push(cleanup);
@@ -751,7 +751,7 @@ impl IocpBackend {
                 // reporting whether an ignored op can now be dropped.
                 let (should_drop, waker, cleanup) = slot.state.complete(Completion::new(result));
                 if let Some(waker) = waker {
-                    deferred.push(DeferredAction::new(move || waker.wake()));
+                    deferred.push(DeferredAction::Wake(waker));
                 }
                 if let Some(cleanup) = cleanup {
                     deferred.push(cleanup);

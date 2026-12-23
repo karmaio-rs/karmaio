@@ -462,6 +462,11 @@ pub(crate) struct IoUringBackend {
     // List of ops tracked by the driver.
     ops: OpTable<State>,
 
+    /// Oneshot operations whose cancellation could not be queued. The next
+    /// dispatch tries again. Nearly always empty, and kept as a list so that a
+    /// dispatch does not search every live operation for them.
+    unsent_cancels: Vec<OpKey>,
+
     /// eventfd used for cross-thread wakeups. We keep a read armed on it
     /// so that writes from other threads produce a CQE and wake submit_and_wait.
     eventfd: Arc<EventFdWakeup>,
@@ -510,6 +515,7 @@ impl IoUringBackend {
         let mut backend = Self {
             uring,
             ops,
+            unsent_cancels: Vec::new(),
             eventfd,
             wakeup_buf,
             wakeup_read_armed: false,
@@ -727,10 +733,13 @@ impl IoUringBackend {
             State::Multishot(MultishotState::Active { .. } | MultishotState::Stopping { .. }) => {}
             State::Multishot(_) => return,
         }
-        if self.push_cancel(key).is_ok()
-            && let Some(State::Oneshot(oneshot)) = self.ops.get_mut(key)
-        {
-            oneshot.mark_cancel_in_flight();
+        let queued = self.push_cancel(key).is_ok();
+        if let Some(State::Oneshot(oneshot)) = self.ops.get_mut(key) {
+            if queued {
+                oneshot.mark_cancel_in_flight();
+            } else {
+                self.unsent_cancels.push(key);
+            }
         }
     }
 
@@ -979,7 +988,7 @@ impl IoUringBackend {
                     cancel.push(key);
                 }
                 if let Some(waker) = waker {
-                    deferred.push(DeferredAction::new(move || waker.wake()));
+                    deferred.push(DeferredAction::Wake(waker));
                 }
                 if let Some(cleanup) = cleanup {
                     deferred.push(cleanup);
@@ -997,16 +1006,10 @@ impl IoUringBackend {
             self.push_cancel(key)?;
         }
 
-        let retry: Vec<OpKey> = self
-            .ops
-            .iter()
-            .filter_map(|(key, state)| state.needs_cancel_push().then_some(key))
-            .collect();
-        for key in retry {
-            if self.push_cancel(key).is_ok() {
-                if let Some(State::Oneshot(oneshot)) = self.ops.get_mut(key) {
-                    oneshot.mark_cancel_in_flight();
-                }
+        for key in std::mem::take(&mut self.unsent_cancels) {
+            // The operation may have completed, or been cancelled again, since.
+            if self.ops.get_mut(key).is_some_and(|state| state.needs_cancel_push()) {
+                self.cancel_op(key);
             }
         }
 

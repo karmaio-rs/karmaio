@@ -70,6 +70,13 @@ impl OpKey {
         Some(Self(raw))
     }
 
+    /// The slot of a live operation. Later operations reuse it, so anything
+    /// stored by slot must keep the whole key to tell them apart.
+    #[inline]
+    pub(crate) fn slot(self) -> Option<usize> {
+        self.components().map(|(slot, _)| slot)
+    }
+
     #[inline]
     fn components(self) -> Option<(usize, usize)> {
         let one_based_slot = self.0 & Self::INDEX_MASK;

@@ -2,11 +2,15 @@
 //!
 //! A [`ScopeId`] identifies one cancellation source. Tokens are copies of that
 //! id. Recycling a slot bumps the generation so a dropped source cannot cancel
-//! a later occupant. Attachments are stored both on the scope and on an
-//! inverse `OpKey` map so completion does not scan every live source.
+//! a later occupant. Attachments are stored both on the scope and in an
+//! inverse table by operation slot, so completion does not scan every live
+//! source.
+//!
+//! Every operation in a scope is entered and removed again. Both directions
+//! refer to each other by index, so this neither hashes nor searches, and the
+//! storage is reused, so it does not allocate once the tables have grown.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
 use std::ptr::NonNull;
 use std::task::Waker;
 
@@ -151,17 +155,23 @@ pub(crate) fn current_scope_ids() -> Vec<ScopeId> {
 
 enum Scope {
     Active {
-        ops: HashSet<OpKey>,
-        waiters: HashMap<WaiterId, Waker>,
+        ops: Slab<OpKey>,
+        waiters: Slab<Waker>,
     },
     /// Cancellation was requested. Keeps counting the attached operations
     /// that have not completed yet, for [`ScopeTable::in_flight`].
-    Cancelled { in_flight: usize },
+    Cancelled {
+        in_flight: usize,
+    },
 }
 
-/// Identity of one `CancellationToken::cancelled` registration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub(crate) struct WaiterId(u64);
+/// Identity of one `CancellationToken::cancelled` registration: its index in
+/// the scope's waiters.
+///
+/// It belongs to a single future until that future unsubscribes, so it cannot
+/// refer to a later registration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WaiterId(usize);
 
 /// Result of polling a cancellation waiter.
 pub(crate) enum SubscribeResult {
@@ -175,79 +185,14 @@ pub(crate) struct ScopeSubscribe {
     pub deferred_drop: Option<Waker>,
 }
 
-/// Compact list of scopes attached to one operation.
-enum AttachedScopes {
-    Empty,
-    One(ScopeId),
-    Two(ScopeId, ScopeId),
-    More(Vec<ScopeId>),
-}
-
-impl AttachedScopes {
-    fn insert(&mut self, id: ScopeId) {
-        if self.contains(id) {
-            return;
-        }
-        *self = match std::mem::replace(self, Self::Empty) {
-            Self::Empty => Self::One(id),
-            Self::One(a) => Self::Two(a, id),
-            Self::Two(a, b) => Self::More(vec![a, b, id]),
-            Self::More(mut ids) => {
-                ids.push(id);
-                Self::More(ids)
-            }
-        };
-    }
-
-    fn contains(&self, id: ScopeId) -> bool {
-        match self {
-            Self::Empty => false,
-            Self::One(a) => *a == id,
-            Self::Two(a, b) => *a == id || *b == id,
-            Self::More(ids) => ids.contains(&id),
-        }
-    }
-
-    fn iter(&self) -> impl Iterator<Item = ScopeId> {
-        match self {
-            Self::Empty => AttachedIter::Zero,
-            Self::One(a) => AttachedIter::One(*a),
-            Self::Two(a, b) => AttachedIter::Two(*a, *b, 0),
-            Self::More(ids) => AttachedIter::More(ids.iter()),
-        }
-    }
-}
-
-enum AttachedIter<'a> {
-    Zero,
-    One(ScopeId),
-    Two(ScopeId, ScopeId, u8),
-    More(std::slice::Iter<'a, ScopeId>),
-}
-
-impl Iterator for AttachedIter<'_> {
-    type Item = ScopeId;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            Self::Zero => None,
-            Self::One(id) => {
-                let id = *id;
-                *self = Self::Zero;
-                Some(id)
-            }
-            Self::Two(a, b, index) => {
-                let id = match *index {
-                    0 => *a,
-                    1 => *b,
-                    _ => return None,
-                };
-                *index += 1;
-                Some(id)
-            }
-            Self::More(iter) => iter.next().copied(),
-        }
-    }
+/// The scopes attached to the operation in one slot of the operation table.
+#[derive(Default)]
+struct Attachments {
+    /// The occupant of the slot, while it is attached to any scope.
+    key: Option<OpKey>,
+    /// Each scope with the index of this operation in the scope's `ops`. The
+    /// allocation is kept for the slot's next occupant.
+    scopes: Vec<(ScopeId, usize)>,
 }
 
 /// Result of attaching an operation to a scope.
@@ -270,8 +215,8 @@ pub(crate) struct ScopeTable {
     id: u64,
     entries: Slab<Scope>,
     generations: Vec<u32>,
-    attachments: HashMap<OpKey, AttachedScopes>,
-    next_waiter: u64,
+    /// Indexed by [`OpKey::slot`].
+    attachments: Vec<Attachments>,
 }
 
 impl ScopeTable {
@@ -280,8 +225,7 @@ impl ScopeTable {
             id: next_table_id(),
             entries: Slab::new(),
             generations: Vec::new(),
-            attachments: HashMap::new(),
-            next_waiter: 1,
+            attachments: Vec::new(),
         }
     }
 
@@ -293,8 +237,8 @@ impl ScopeTable {
         let generation = self.generations[slot];
         let id = ScopeId::from_parts(self.id, slot, generation).expect("scope generation exhausted");
         self.entries.insert(Scope::Active {
-            ops: HashSet::new(),
-            waiters: HashMap::new(),
+            ops: Slab::new(),
+            waiters: Slab::new(),
         });
         id
     }
@@ -342,7 +286,7 @@ impl ScopeTable {
         };
         match std::mem::replace(scope, Scope::Cancelled { in_flight }) {
             Scope::Active { ops, waiters } => ScopeCancel {
-                ops: ops.into_iter().collect(),
+                ops: ops.into_values().collect(),
                 waiters: waiters.into_values().collect(),
             },
             Scope::Cancelled { .. } => ScopeCancel {
@@ -353,29 +297,58 @@ impl ScopeTable {
     }
 
     pub(crate) fn attach(&mut self, id: ScopeId, key: OpKey) -> AttachResult {
-        match self.get_mut(id) {
-            Some(Scope::Active { ops, .. }) => {
-                ops.insert(key);
-            }
-            Some(Scope::Cancelled { .. }) | None => return AttachResult::Cancelled,
+        if self.is_cancelled(id) {
+            return AttachResult::Cancelled;
         }
-        self.attachments.entry(key).or_insert(AttachedScopes::Empty).insert(id);
+        let slot = key.slot().expect("operation key without a slot");
+        if self.attachments.len() <= slot {
+            self.attachments.resize_with(slot + 1, Attachments::default);
+        }
+        if let Some(previous) = self.attachments[slot].key
+            && previous != key
+        {
+            // The driver detaches an operation before its slot is reused.
+            debug_assert!(false, "operation slot reused while attached");
+            self.detach(previous);
+        }
+
+        // Nested combinators may name the same scope twice.
+        if self.attachments[slot].scopes.iter().any(|(scope, _)| *scope == id) {
+            return AttachResult::Attached;
+        }
+        let Some(Scope::Active { ops, .. }) = self.get_mut(id) else {
+            return AttachResult::Cancelled;
+        };
+        let index = ops.insert(key);
+        let attachments = &mut self.attachments[slot];
+        attachments.key = Some(key);
+        attachments.scopes.push((id, index));
         AttachResult::Attached
     }
 
     /// Remove an operation from every scope that registered it.
     pub(crate) fn detach(&mut self, key: OpKey) {
-        let Some(attached) = self.attachments.remove(&key) else {
+        let Some(attachments) = key.slot().and_then(|slot| self.attachments.get_mut(slot)) else {
             return;
         };
-        for id in attached.iter() {
+        if attachments.key != Some(key) {
+            return;
+        }
+        attachments.key = None;
+        // Moved out while the scopes are updated, then returned for reuse.
+        let mut scopes = std::mem::take(&mut attachments.scopes);
+        for (id, index) in scopes.drain(..) {
             match self.get_mut(id) {
                 Some(Scope::Active { ops, .. }) => {
-                    ops.remove(&key);
+                    let removed = ops.try_remove(index);
+                    debug_assert_eq!(removed, Some(key));
                 }
                 Some(Scope::Cancelled { in_flight }) => *in_flight = in_flight.saturating_sub(1),
                 None => {}
             }
+        }
+        if let Some(attachments) = key.slot().and_then(|slot| self.attachments.get_mut(slot)) {
+            attachments.scopes = scopes;
         }
     }
 
@@ -401,7 +374,7 @@ impl ScopeTable {
                     };
                 }
                 Some(Scope::Active { waiters, .. }) => {
-                    if let Some(registered) = waiters.get_mut(&registration) {
+                    if let Some(registered) = waiters.get_mut(registration.0) {
                         let replaced = if registered.will_wake(&waker) {
                             waker
                         } else {
@@ -416,18 +389,13 @@ impl ScopeTable {
             }
         }
 
-        let registration = WaiterId(self.next_waiter);
-        self.next_waiter = self
-            .next_waiter
-            .checked_add(1)
-            .expect("cancellation waiter identity exhausted");
         match self.get_mut(id) {
             Some(Scope::Cancelled { .. }) | None => ScopeSubscribe {
                 result: SubscribeResult::Ready,
                 deferred_drop: Some(waker),
             },
             Some(Scope::Active { waiters, .. }) => {
-                waiters.insert(registration, waker);
+                let registration = WaiterId(waiters.insert(waker));
                 ScopeSubscribe {
                     result: SubscribeResult::Pending(registration),
                     deferred_drop: None,
@@ -439,7 +407,7 @@ impl ScopeTable {
     /// Remove a dropped `CancellationToken::cancelled` waiter.
     pub(crate) fn unsubscribe(&mut self, id: ScopeId, registration: WaiterId) -> Option<Waker> {
         if let Some(Scope::Active { waiters, .. }) = self.get_mut(id) {
-            waiters.remove(&registration)
+            waiters.try_remove(registration.0)
         } else {
             None
         }
@@ -538,6 +506,33 @@ mod tests {
         let _ = table.cancel(id);
         table.detach(key);
         assert!(table.is_cancelled(id));
+    }
+
+    #[test]
+    fn detaching_leaves_other_ops_attached_when_slots_and_indexes_are_reused() {
+        let mut table = ScopeTable::new();
+        let (outer, inner) = (table.insert(), table.insert());
+        let mut ops = OpTable::new(4).unwrap();
+        let (first, second) = (ops.insert("first").unwrap(), ops.insert("second").unwrap());
+        for key in [first, second] {
+            for id in [outer, inner, outer] {
+                assert_eq!(table.attach(id, key), AttachResult::Attached);
+            }
+        }
+
+        table.detach(first);
+        ops.remove(first);
+        // Takes both the operation slot and the scope index of `first`.
+        let third = ops.insert("third").unwrap();
+        assert_eq!(third.slot(), first.slot());
+        assert_eq!(table.attach(inner, third), AttachResult::Attached);
+        // A late second detach of `first` must not touch its successor.
+        table.detach(first);
+
+        assert_eq!(table.cancel(outer).ops, vec![second]);
+        let mut cancelled = table.cancel(inner).ops;
+        cancelled.sort_by_key(|key| key.slot());
+        assert_eq!(cancelled, vec![third, second]);
     }
 
     #[cfg(feature = "stream")]

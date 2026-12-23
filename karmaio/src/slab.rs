@@ -240,6 +240,14 @@ impl<T> Slab<T> {
     pub(crate) fn contains(&self, key: usize) -> bool {
         matches!(self.entries.get(key), Some(&Entry::Occupied(_)))
     }
+
+    /// Consumes the slab and returns its values in key order.
+    pub(crate) fn into_values(self) -> impl Iterator<Item = T> {
+        self.entries.into_iter().filter_map(|entry| match entry {
+            Entry::Occupied(value) => Some(value),
+            Entry::Vacant(_) => None,
+        })
+    }
 }
 
 /// A handle to a vacant entry in a [`Slab`], allowing a value to be created

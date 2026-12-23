@@ -283,11 +283,16 @@ impl<F: Future> Future for WithCancellationFailFast<F> {
         // Safety: only `future` is structurally pinned. `cancelled` is `Unpin`
         // and is never handed out pinned, so it may be accessed by `&mut`.
         let this = unsafe { self.get_unchecked_mut() };
-        if Pin::new(&mut this.cancelled).poll(cx).is_ready() {
+        if this.future.token.is_cancel_requested() {
             return Poll::Ready(Err(OperationCanceled));
         }
         // Safety: `future` is never moved out of the pinned struct.
-        unsafe { Pin::new_unchecked(&mut this.future) }.poll(cx).map(Ok)
+        if let Poll::Ready(output) = unsafe { Pin::new_unchecked(&mut this.future) }.poll(cx) {
+            return Poll::Ready(Ok(output));
+        }
+        // Register for cancellation only now, so that a future which is ready
+        // at once never does. This also sees a request made during the poll.
+        Pin::new(&mut this.cancelled).poll(cx).map(|()| Err(OperationCanceled))
     }
 }
 

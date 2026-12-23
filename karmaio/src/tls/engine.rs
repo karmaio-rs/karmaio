@@ -7,7 +7,7 @@ use crate::buf::{BufResult, IoBuf, IoBufExt, IoBufMut, IoVectoredBuf, IoVectored
 use crate::io::{AsyncRead, AsyncWrite};
 use crate::runtime::is_operation_canceled;
 
-use super::buffer::{CIPHERTEXT_CAPACITY, FixedWriter};
+use super::buffer::{CIPHERTEXT_CAPACITY, FixedWriter, MAX_OUTPUT_CAPACITY};
 use super::error::Failure;
 
 #[derive(Clone, Copy, Debug)]
@@ -195,6 +195,9 @@ impl Session {
         Ok(accepted)
     }
 
+    /// Moves pending records to `output`, so that one transport write sends them
+    /// together. The buffer grows only while more than one record is waiting.
+    /// Call [`Self::output_sent`] once the transport has taken all of it.
     pub(super) fn fill_output(&mut self, output: &mut Vec<u8>, output_start: &mut usize) -> io::Result<()> {
         if *output_start < output.len() || !self.connection.wants_write() {
             return Ok(());
@@ -202,18 +205,37 @@ impl Session {
 
         output.clear();
         *output_start = 0;
-        let mut writer = FixedWriter::new(output, CIPHERTEXT_CAPACITY);
-        let written = self.connection.write_tls(&mut writer)?;
-        if written != output.len() {
-            return Err(io::Error::other("Rustls reported an inconsistent TLS output length"));
-        }
-        if written == 0 && self.connection.wants_write() {
-            return Err(io::Error::new(
-                io::ErrorKind::WriteZero,
-                "Rustls made no progress serializing pending TLS output",
-            ));
+        for capacity in [CIPHERTEXT_CAPACITY, MAX_OUTPUT_CAPACITY] {
+            output.reserve_exact(capacity - output.len());
+            while output.len() < capacity && self.connection.wants_write() {
+                let before = output.len();
+                let mut writer = FixedWriter::new(output, capacity);
+                let written = self.connection.write_tls(&mut writer)?;
+                if written != output.len() - before {
+                    return Err(io::Error::other("Rustls reported an inconsistent TLS output length"));
+                }
+                if written == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "Rustls made no progress serializing pending TLS output",
+                    ));
+                }
+            }
+            if !self.connection.wants_write() {
+                break;
+            }
         }
         Ok(())
+    }
+
+    /// Makes `output` ready for the next records. Without any waiting, a buffer
+    /// that had grown shrinks again, so that quiet connections stay small.
+    pub(super) fn output_sent(&self, output: &mut Vec<u8>, output_start: &mut usize) {
+        output.clear();
+        *output_start = 0;
+        if !self.connection.wants_write() {
+            output.shrink_to(CIPHERTEXT_CAPACITY);
+        }
     }
 
     fn record_read_failure(&mut self, failure: Failure) {
@@ -312,8 +334,7 @@ impl<S: AsyncRead + AsyncWrite> Engine<S> {
                 Ok(written) if written <= end - start => {
                     self.output_start += written;
                     if self.output_start == self.output.len() {
-                        self.output.clear();
-                        self.output_start = 0;
+                        self.session.output_sent(&mut self.output, &mut self.output_start);
                     }
                 }
                 Ok(_) => return Err(io::Error::other("underlying transport over-reported a TLS write")),

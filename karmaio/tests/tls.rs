@@ -77,7 +77,8 @@ struct ScriptState {
     shutdown_calls: usize,
     peer_closed: bool,
     input_allocation: Option<usize>,
-    output_allocation: Option<usize>,
+    // Address and capacity.
+    output_allocation: Option<(usize, usize)>,
     reunite_ready: bool,
 }
 
@@ -113,15 +114,18 @@ impl ScriptState {
 
     fn receive_from_adapter(&mut self, input: &[u8]) -> io::Result<()> {
         let mut reader = Cursor::new(input);
-        let read = self.peer.read_tls(&mut reader)?;
-        if read != input.len() {
-            return Err(io::Error::other("scripted Rustls peer did not consume transport input"));
+        // Rustls takes a limited amount at a time.
+        while (reader.position() as usize) < input.len() {
+            if self.peer.read_tls(&mut reader)? == 0 {
+                return Err(io::Error::other("scripted Rustls peer did not consume transport input"));
+            }
+            self.peer
+                .process_new_packets()
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            self.queue_peer_output()?;
+            self.drain_peer_plaintext()?;
         }
-        self.peer
-            .process_new_packets()
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        self.queue_peer_output()?;
-        self.drain_peer_plaintext()
+        Ok(())
     }
 
     fn send_plaintext(&mut self, plaintext: &[u8]) -> io::Result<()> {
@@ -290,14 +294,20 @@ impl AsyncWrite for ScriptedTransport {
             .downcast_ref::<Slice<Vec<u8>>>()
             .expect("TLS engine writes with an owned slice of its Vec allocation")
             .get_ref();
-        assert_eq!(allocation.capacity(), 18 * 1024);
+        // One record fits the small size. Only a backlog of records needs the large
+        // one, which is kept until the backlog is sent.
+        let capacity = allocation.capacity();
+        assert!([18 * 1024, 72 * 1024].contains(&capacity), "{capacity}");
+        assert!(allocation.len() <= capacity);
         let pointer = allocation.as_ptr() as usize;
         let should_block = {
             let mut state = self.state.borrow_mut();
             state.write_calls += 1;
-            match state.output_allocation {
-                Some(expected) => assert_eq!(pointer, expected),
-                None => state.output_allocation = Some(pointer),
+            // The small allocation is reused until a backlog needs the large one.
+            if let Some((expected, before)) = state.output_allocation.replace((pointer, capacity))
+                && (before, capacity) == (18 * 1024, 18 * 1024)
+            {
+                assert_eq!(pointer, expected);
             }
             state.pending_write
         };
@@ -1096,6 +1106,61 @@ fn dropping_in_flight_transport_operations_poison_both_directions() {
         let BufResult(result, _) = stream.write(vec![1]).await;
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Other);
         assert_eq!(stream.into_parts().err().unwrap().kind(), io::ErrorKind::Other);
+    });
+}
+
+#[test]
+fn one_transport_write_carries_several_records() {
+    let (client, server) = configs();
+    let (transport, handle) = ScriptedTransport::server(server, 1 << 20, 1 << 20);
+    let mut runtime = Runtime::new().unwrap();
+
+    runtime.block_on(async {
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut stream = TlsConnector::new(client).connect(name, transport).await.unwrap();
+        let before = handle.0.borrow().write_calls;
+        let payload = vec![7; 48 * 1024];
+        let BufResult(result, payload) = stream.write(payload).await;
+        assert_eq!(result.unwrap(), payload.len());
+        assert_eq!(handle.0.borrow().write_calls - before, 1);
+        assert_eq!(handle.take_plaintext(), payload);
+
+        // The split write half shares the output path.
+        let (_read, mut write) = stream.into_split();
+        let before = handle.0.borrow().write_calls;
+        let BufResult(result, payload) = write.write(payload).await;
+        assert_eq!(result.unwrap(), payload.len());
+        assert_eq!(handle.0.borrow().write_calls - before, 1);
+        assert_eq!(handle.take_plaintext(), payload);
+    });
+}
+
+#[test]
+fn the_output_buffer_is_small_again_once_a_large_write_is_sent() {
+    let (client, server) = configs();
+    let (transport, handle) = ScriptedTransport::server(server, 1 << 20, 1 << 20);
+    let mut runtime = Runtime::new().unwrap();
+    let capacity = |handle: &ScriptHandle| handle.0.borrow().output_allocation.unwrap().1;
+
+    runtime.block_on(async {
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut stream = TlsConnector::new(client).connect(name, transport).await.unwrap();
+        // A write reports the buffer it was given, so the small one shows what the
+        // large one had left behind.
+        for _ in 0..2 {
+            stream.write(vec![7; 48 * 1024]).await.0.unwrap();
+            assert_eq!(capacity(&handle), 72 * 1024);
+            stream.write(vec![7; 16]).await.0.unwrap();
+            assert_eq!(capacity(&handle), 18 * 1024);
+        }
+
+        let (_read, mut write) = stream.into_split();
+        for _ in 0..2 {
+            write.write(vec![7; 48 * 1024]).await.0.unwrap();
+            assert_eq!(capacity(&handle), 72 * 1024);
+            write.write(vec![7; 16]).await.0.unwrap();
+            assert_eq!(capacity(&handle), 18 * 1024);
+        }
     });
 }
 

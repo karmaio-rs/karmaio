@@ -1,6 +1,12 @@
 use std::io::{self, IoSlice, Write};
 
+/// Room for one full TLS record with its overhead. Connections start with input
+/// and output buffers of this size.
 pub(crate) const CIPHERTEXT_CAPACITY: usize = 18 * 1024;
+
+/// How far the output buffer may grow while several records are waiting. Rustls
+/// holds back plaintext beyond 64 KiB of ciphertext, so more would stay unused.
+pub(crate) const MAX_OUTPUT_CAPACITY: usize = 72 * 1024;
 
 /// A synchronous writer that can initialize only the spare capacity of a
 /// reusable allocation. It never grows the allocation.

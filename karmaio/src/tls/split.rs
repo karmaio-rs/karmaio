@@ -360,8 +360,9 @@ impl<W: AsyncWrite> WriteHalf<W> {
                 Ok(written) if written <= end - start => {
                     self.output_start += written;
                     if self.output_start == self.output.len() {
-                        self.output.clear();
-                        self.output_start = 0;
+                        self.session
+                            .borrow()
+                            .output_sent(&mut self.output, &mut self.output_start);
                     }
                 }
                 Ok(_) => return Err(io::Error::other("underlying transport over-reported a TLS write")),

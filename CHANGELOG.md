@@ -17,6 +17,7 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 - On Linux, the io_uring instance is set up for a single thread that collects its own completions, so the kernel no longer interrupts it for each one. This helps most with many busy connections. Kernels before 6.0 use the previous setup.
 - Reads, writes and other operations cost less CPU time, most of all inside cancellation scopes and with timers running. Tracking an operation in a scope no longer hashes or allocates, and waking a task or sending a vectored message takes fewer allocations.
 - On Linux, idle connections no longer slow down busy ones. Each turn of the driver used to look at every operation in flight.
+- TLS streams send up to 64 KiB of records in one transport write. Before, every record needed a write of its own.
 
 ## [0.2.1] - 2026-12-10
 

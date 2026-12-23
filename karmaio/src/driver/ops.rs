@@ -442,6 +442,11 @@ impl<T: Operation + 'static> Future for Op<T> {
 
 impl<T: Operation + 'static> Drop for Op<T> {
     fn drop(&mut self) {
+        // The payload leaves the future only once the driver has retired the
+        // operation, so there is nothing left to cancel or detach.
+        if self.data.is_none() {
+            return;
+        }
         if let Some(driver) = self.driver.upgrade() {
             // Request platform cancellation first. `cancel_op` is idempotent
             // and a no-op if the target is already terminal. `remove_op` then

@@ -49,8 +49,16 @@ use crate::driver::ops::{DeferredAction, Op};
 // provide `&self` methods while the backend methods require `&mut self`.
 #[derive(Clone)]
 pub(crate) struct Driver {
-    pub(super) backend: Rc<RefCell<PlatformBackend>>,
-    scopes: Rc<RefCell<helpers::scopes::ScopeTable>>,
+    shared: Rc<Shared>,
+}
+
+/// Everything the driver's handles refer to, behind one reference count.
+///
+/// Every operation creates a [`Handle`] and upgrades it several times, so this
+/// must stay a single counter that is not atomic.
+struct Shared {
+    backend: RefCell<PlatformBackend>,
+    scopes: RefCell<helpers::scopes::ScopeTable>,
     /// Wakeup token for cross thread notifications. Cloned into scheduler handles.
     wakeup: Wakeup,
     /// Handle to the runtime's blocking thread pool for offloading sync work.
@@ -59,36 +67,31 @@ pub(crate) struct Driver {
     association: crate::driver::backends::iocp::IocpAssociation,
 }
 
-// A weak handle to the driver, plus cloneable tokens that outlive individual
-// upgrades (wakeup + blocking pool).
+// A weak handle to the driver. It does not keep the backend alive.
 #[derive(Clone)]
 pub(crate) struct Handle {
-    backend: Weak<RefCell<PlatformBackend>>,
-    scopes: Weak<RefCell<helpers::scopes::ScopeTable>>,
-    wakeup: Wakeup,
-    blocking: BlockingPoolHandle,
+    shared: Weak<Shared>,
     #[cfg(windows)]
     association: crate::driver::backends::iocp::IocpAssociation,
 }
 
 impl Driver {
     pub(crate) fn new(blocking: BlockingPoolHandle, config: DriverConfig) -> io::Result<Self> {
-        let backend = Rc::new(RefCell::new(PlatformBackend::new(config)?));
+        let backend = PlatformBackend::new(config)?;
         // Create the wakeup token while we have access to the (non-Send) backend.
         // The token itself is Send+Sync+Clone and captures only thread-safe poke data.
-        let wakeup = {
-            let b = backend.borrow();
-            b.create_wakeup()
-        };
+        let wakeup = backend.create_wakeup();
         #[cfg(windows)]
-        let association = backend.borrow().association();
+        let association = backend.association();
         Ok(Self {
-            backend,
-            scopes: Rc::new(RefCell::new(helpers::scopes::ScopeTable::new())),
-            wakeup,
-            blocking,
-            #[cfg(windows)]
-            association,
+            shared: Rc::new(Shared {
+                backend: RefCell::new(backend),
+                scopes: RefCell::new(helpers::scopes::ScopeTable::new()),
+                wakeup,
+                blocking,
+                #[cfg(windows)]
+                association,
+            }),
         })
     }
 
@@ -98,13 +101,13 @@ impl Driver {
     /// and [`crate::buf::PooledBuf`] for ownership and starvation notes.
     #[cfg(target_os = "linux")]
     pub(crate) fn buffer_pool(&self) -> io::Result<crate::buf::BufferPool> {
-        self.backend.borrow_mut().buffer_pool()
+        self.shared.backend.borrow_mut().buffer_pool()
     }
 
     /// Return the per-stream pending connection limit for multishot accept.
     #[cfg(target_os = "linux")]
     pub(crate) fn multishot_accept_capacity(&self) -> usize {
-        self.backend.borrow().multishot_accept_capacity()
+        self.shared.backend.borrow().multishot_accept_capacity()
     }
 
     pub(crate) fn submit_op<T: Operation + 'static>(&self, data: T) -> io::Result<Op<T>> {
@@ -125,7 +128,7 @@ impl Driver {
         if self.current_scopes_block_submit() {
             return Err((crate::runtime::operation_canceled(), data));
         }
-        let op = self.backend.borrow_mut().submit_op(data, self.into())?;
+        let op = self.shared.backend.borrow_mut().submit_op(data, self.into())?;
         self.bind_key_to_current_scopes(op.key());
         Ok(op)
     }
@@ -135,30 +138,30 @@ impl Driver {
     /// Generation-checked and idempotent. Does not complete the observing
     /// future; the target completion is the ownership boundary.
     pub(crate) fn cancel_op(&self, key: crate::driver::ops::OpKey) {
-        self.backend.borrow_mut().cancel_op(key);
+        self.shared.backend.borrow_mut().cancel_op(key);
     }
 
     pub(crate) fn insert_scope(&self) -> helpers::scopes::ScopeId {
-        self.scopes.borrow_mut().insert()
+        self.shared.scopes.borrow_mut().insert()
     }
 
     pub(crate) fn remove_scope(&self, id: helpers::scopes::ScopeId) {
-        let cancelled = { self.scopes.borrow_mut().remove(id) };
+        let cancelled = { self.shared.scopes.borrow_mut().remove(id) };
         self.apply_scope_cancel(cancelled);
     }
 
     pub(crate) fn cancel_scope(&self, id: helpers::scopes::ScopeId) {
-        let cancelled = { self.scopes.borrow_mut().cancel(id) };
+        let cancelled = { self.shared.scopes.borrow_mut().cancel(id) };
         self.apply_scope_cancel(cancelled);
     }
 
     pub(crate) fn scope_is_cancelled(&self, id: helpers::scopes::ScopeId) -> bool {
-        self.scopes.borrow().is_cancelled(id)
+        self.shared.scopes.borrow().is_cancelled(id)
     }
 
     #[cfg(feature = "stream")]
     pub(crate) fn scope_in_flight(&self, id: helpers::scopes::ScopeId) -> usize {
-        self.scopes.borrow().in_flight(id)
+        self.shared.scopes.borrow().in_flight(id)
     }
 
     pub(crate) fn subscribe_scope(
@@ -167,13 +170,13 @@ impl Driver {
         registration: Option<helpers::scopes::WaiterId>,
         waker: std::task::Waker,
     ) -> helpers::scopes::SubscribeResult {
-        let subscribed = { self.scopes.borrow_mut().subscribe(id, registration, waker) };
+        let subscribed = { self.shared.scopes.borrow_mut().subscribe(id, registration, waker) };
         drop(subscribed.deferred_drop);
         subscribed.result
     }
 
     pub(crate) fn unsubscribe_scope(&self, id: helpers::scopes::ScopeId, registration: helpers::scopes::WaiterId) {
-        let waker = { self.scopes.borrow_mut().unsubscribe(id, registration) };
+        let waker = { self.shared.scopes.borrow_mut().unsubscribe(id, registration) };
         drop(waker);
     }
 
@@ -182,11 +185,11 @@ impl Driver {
         id: helpers::scopes::ScopeId,
         key: crate::driver::ops::OpKey,
     ) -> helpers::scopes::AttachResult {
-        self.scopes.borrow_mut().attach(id, key)
+        self.shared.scopes.borrow_mut().attach(id, key)
     }
 
     pub(crate) fn detach_scope_op(&self, key: crate::driver::ops::OpKey) {
-        self.scopes.borrow_mut().detach(key);
+        self.shared.scopes.borrow_mut().detach(key);
     }
 
     fn current_scopes_block_submit(&self) -> bool {
@@ -234,7 +237,7 @@ impl Driver {
         if self.current_scopes_block_submit() {
             return Err(crate::runtime::operation_canceled());
         }
-        let (key, data) = self.backend.borrow_mut().submit_multi_op(data)?;
+        let (key, data) = self.shared.backend.borrow_mut().submit_multi_op(data)?;
         self.bind_key_to_current_scopes(key);
         Ok((key, data))
     }
@@ -243,7 +246,7 @@ impl Driver {
         self.detach_scope_op(op.key());
         // Run typed complete outside the backend borrow: `complete` may drop
         // user buffers or construct resources that re-enter the driver.
-        let completion = self.backend.borrow_mut().remove_op(op);
+        let completion = self.shared.backend.borrow_mut().remove_op(op);
         if let Some(completion) = completion
             && let Some(data) = op.take_data()
         {
@@ -259,12 +262,12 @@ impl Driver {
         let Some(data) = op.take_data() else {
             return;
         };
-        self.backend.borrow_mut().remove_multi_op(key, data);
+        self.shared.backend.borrow_mut().remove_multi_op(key, data);
     }
 
     #[cfg(target_os = "linux")]
     pub(crate) fn poll_op<T: Operation + 'static>(&self, op: &mut Op<T>, cx: &mut Context<'_>) -> Poll<T::Output> {
-        match self.backend.borrow_mut().poll_op(op, cx) {
+        match self.shared.backend.borrow_mut().poll_op(op, cx) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(mut completion) => {
                 self.detach_scope_op(op.key());
@@ -282,7 +285,7 @@ impl Driver {
         op: &mut MultiOp<T>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Completion>> {
-        let poll = self.backend.borrow_mut().poll_multi_op(op.key(), cx);
+        let poll = self.shared.backend.borrow_mut().poll_multi_op(op.key(), cx);
         if matches!(poll, Poll::Ready(None)) {
             self.detach_scope_op(op.key());
         }
@@ -298,7 +301,12 @@ impl Driver {
         target_os = "dragonfly"
     ))]
     pub(crate) fn poll_op<T: Operation + 'static>(&self, op: &mut Op<T>, cx: &mut Context<'_>) -> Poll<T::Output> {
-        match self.backend.borrow_mut().poll_op(op, cx, &self.blocking, &self.wakeup) {
+        match self
+            .shared
+            .backend
+            .borrow_mut()
+            .poll_op(op, cx, &self.shared.blocking, &self.shared.wakeup)
+        {
             Poll::Pending => Poll::Pending,
             Poll::Ready(mut completion) => {
                 self.detach_scope_op(op.key());
@@ -310,11 +318,11 @@ impl Driver {
     }
 
     pub(crate) fn wait(&self) -> io::Result<usize> {
-        self.backend.borrow_mut().wait()
+        self.shared.backend.borrow_mut().wait()
     }
 
     pub(crate) fn wait_with_duration(&self, duration: std::time::Duration) -> io::Result<usize> {
-        self.backend.borrow_mut().wait_with_duration(duration)
+        self.shared.backend.borrow_mut().wait_with_duration(duration)
     }
 
     /// Perform one platform-driver turn and apply all resulting completions.
@@ -337,7 +345,7 @@ impl Driver {
     /// Called by the runtime after `wait*` so pool results are merged into op
     /// state (and waiters woken) before the next scheduler tick.
     pub(crate) fn drain_blocking_completions(&self) {
-        let deferred = self.backend.borrow_mut().drain_blocking_completions();
+        let deferred = self.shared.backend.borrow_mut().drain_blocking_completions();
         DeferredAction::run_all(deferred);
     }
 
@@ -345,32 +353,32 @@ impl Driver {
     /// stopped producing work. This keeps backend cleanup independent of Rust
     /// field-drop order and leaves `Drop` as an idempotent backstop.
     pub(crate) fn shutdown(&self) {
-        let deferred = self.backend.borrow_mut().shutdown();
+        let deferred = self.shared.backend.borrow_mut().shutdown();
         DeferredAction::run_all(deferred);
     }
 
     /// Apply platform I/O completions (kevent / IOCP / io_uring CQEs).
     pub(crate) fn dispatch_completions(&self) -> io::Result<()> {
-        let deferred = self.backend.borrow_mut().dispatch_completions()?;
+        let deferred = self.shared.backend.borrow_mut().dispatch_completions()?;
         DeferredAction::run_all(deferred);
         Ok(())
     }
 
     /// Returns a cloneable token that can wake the driver from any thread.
     pub(crate) fn wakeup(&self) -> Wakeup {
-        self.wakeup.clone()
+        self.shared.wakeup.clone()
     }
 
     /// Returns a handle to the blocking thread pool associated with this driver.
     pub(crate) fn blocking_pool(&self) -> &BlockingPoolHandle {
-        &self.blocking
+        &self.shared.blocking
     }
 }
 
 #[cfg(unix)]
 impl AsRawFd for Driver {
     fn as_raw_fd(&self) -> std::os::unix::prelude::RawFd {
-        self.backend.borrow().as_raw_fd()
+        self.shared.backend.borrow().as_raw_fd()
     }
 }
 
@@ -422,20 +430,14 @@ impl Handle {
     #[cfg(test)]
     pub(crate) fn scope_waiter_count(&self, id: helpers::scopes::ScopeId) -> usize {
         self.upgrade()
-            .map(|driver| driver.scopes.borrow().waiter_count(id))
+            .map(|driver| driver.shared.scopes.borrow().waiter_count(id))
             .unwrap_or(0)
     }
 
+    #[inline]
     pub(crate) fn upgrade(&self) -> Option<Driver> {
-        let backend = self.backend.upgrade()?;
-        let scopes = self.scopes.upgrade()?;
         Some(Driver {
-            backend,
-            scopes,
-            wakeup: self.wakeup.clone(),
-            blocking: self.blocking.clone(),
-            #[cfg(windows)]
-            association: self.association.clone(),
+            shared: self.shared.upgrade()?,
         })
     }
 
@@ -454,12 +456,9 @@ where
 {
     fn from(driver: T) -> Self {
         Self {
-            backend: Rc::downgrade(&driver.backend),
-            scopes: Rc::downgrade(&driver.scopes),
-            wakeup: driver.wakeup.clone(),
-            blocking: driver.blocking.clone(),
+            shared: Rc::downgrade(&driver.shared),
             #[cfg(windows)]
-            association: driver.association.clone(),
+            association: driver.shared.association.clone(),
         }
     }
 }

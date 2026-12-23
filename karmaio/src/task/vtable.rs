@@ -8,7 +8,7 @@ use std::{
 use crate::{
     runtime::Schedule,
     task::{
-        Task,
+        RunOutcome, Task,
         join::JoinError,
         state::{Snapshot, TransitionToIdle, TransitionToRunning},
         trailer::Trailer,
@@ -25,8 +25,8 @@ use super::{header::Header, internal::InternalTask, raw::RawTask};
 /// to call the correct methods for the underlying `Future` type without
 /// having to know the concrete type.
 pub(super) struct VTable {
-    /// Poll the future
-    pub(super) poll: fn(NonNull<Header>),
+    /// Poll the future, and report whether that finished the task
+    pub(super) poll: fn(NonNull<Header>) -> RunOutcome,
 
     /// Read the task output, if complete
     pub(super) try_read_output: fn(NonNull<Header>, *mut (), &Waker),
@@ -63,7 +63,7 @@ impl VTable {
 /// # Safety
 ///
 /// `ptr` must be a non-null pointer to the `Header` of a `Cell<F>`.
-fn poll<F: Future, S: Schedule>(ptr: NonNull<Header>) {
+fn poll<F: Future, S: Schedule>(ptr: NonNull<Header>) -> RunOutcome {
     let internal_task_ptr: NonNull<InternalTask<F, S>> = ptr.cast();
     let internal_task = unsafe { internal_task_ptr.as_ref() };
 
@@ -81,7 +81,7 @@ fn poll<F: Future, S: Schedule>(ptr: NonNull<Header>) {
                 // The future completed. Finalize, then release the poller ref.
                 complete(internal_task_ptr);
                 RawTask::from_raw(ptr).drop_reference();
-                return;
+                return RunOutcome::Finished;
             }
 
             match internal_task.header.state.transition_to_idle() {
@@ -101,18 +101,21 @@ fn poll<F: Future, S: Schedule>(ptr: NonNull<Header>) {
                     // cancelled completion, then release the poller ref.
                     cancel_task(internal_task_ptr);
                     RawTask::from_raw(ptr).drop_reference();
+                    return RunOutcome::Finished;
                 }
             }
         }
         TransitionToRunning::Cancelled => {
             cancel_task(internal_task_ptr);
             RawTask::from_raw(ptr).drop_reference();
+            return RunOutcome::Finished;
         }
         // Transition already consumed the poller ref (task was not idle).
         TransitionToRunning::Failed => {}
         // Transition consumed the last ref.
         TransitionToRunning::Dealloc => dealloc::<F, S>(ptr),
     }
+    RunOutcome::Unfinished
 }
 
 /// Copies the output of the future to a given destination pointer.

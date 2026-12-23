@@ -4,7 +4,6 @@ use std::{
     future::Future,
     sync::{Arc, Mutex},
     task::Waker,
-    thread::{self, ThreadId},
 };
 
 use crate::{
@@ -13,7 +12,7 @@ use crate::{
         Schedule,
         local::{CURRENT_SCHEDULER, queue::LocalTaskQueue},
     },
-    task::{JoinHandle, OwnedTask, Task, TaskId, new_owned_task},
+    task::{JoinHandle, OwnedTask, RunOutcome, Task, TaskId, new_owned_task},
 };
 
 /// The scheduler for a single-threaded (current-thread) runtime.
@@ -55,7 +54,6 @@ impl Scheduler {
 
     pub(crate) fn handle(&self) -> ScheduleHandle {
         ScheduleHandle {
-            owner: thread::current().id(),
             remote: self.remote.clone(),
         }
     }
@@ -107,9 +105,9 @@ impl Scheduler {
 
     pub(crate) fn run_task(&self, task: Task<ScheduleHandle>) {
         // Every task poll starts with a fresh cooperative budget.
-        let id = crate::runtime::coop::budget(|| task.run());
-        let finished = self.owned.borrow().get(&id).is_some_and(OwnedTask::is_finished);
-        if finished {
+        let id = task.id();
+        let outcome = crate::runtime::coop::budget(|| task.run());
+        if outcome == RunOutcome::Finished {
             let owned = self.owned.borrow_mut().remove(&id);
             drop(owned);
         }
@@ -150,7 +148,6 @@ impl Scheduler {
 
 #[derive(Clone)]
 pub(crate) struct ScheduleHandle {
-    owner: ThreadId,
     remote: RemoteTaskQueue,
 }
 
@@ -169,10 +166,13 @@ impl Schedule for ScheduleHandle {
 }
 
 impl ScheduleHandle {
+    /// Whether this thread is running the scheduler that owns the task.
+    ///
+    /// A scheduler never leaves its thread, so finding it in this thread's
+    /// context is enough. Comparing thread ids as well would clone the
+    /// `Arc` behind `thread::current()` on every wake.
     fn is_current(&self) -> bool {
-        thread::current().id() == self.owner
-            && CURRENT_SCHEDULER.is_set()
-            && CURRENT_SCHEDULER.with(|scheduler| self.remote.is_same_queue(&scheduler.remote))
+        CURRENT_SCHEDULER.is_set() && CURRENT_SCHEDULER.with(|scheduler| self.remote.is_same_queue(&scheduler.remote))
     }
 }
 
@@ -279,14 +279,11 @@ impl RemoteTaskQueue {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        sync::{Arc, mpsc},
-        thread,
-    };
+    use std::sync::{Arc, mpsc};
 
     use crate::task::new_task;
 
-    use super::{RemoteQueueInner, RemoteTaskQueue, ScheduleHandle};
+    use super::{RemoteQueueInner, RemoteTaskQueue, ScheduleHandle, Scheduler};
 
     struct LockQueueOnDrop {
         inner: Arc<RemoteQueueInner>,
@@ -314,12 +311,50 @@ mod tests {
     }
 
     #[test]
+    fn a_task_is_released_by_the_run_that_finishes_it() {
+        let scheduler = Scheduler::default();
+        let run_next = || {
+            scheduler.tick();
+            scheduler.run_task(scheduler.tasks.pop_front().expect("a task is queued"));
+            scheduler.owned.borrow().len()
+        };
+
+        let mut polled = false;
+        let _join = scheduler.spawn(std::future::poll_fn(move |cx| {
+            if std::mem::replace(&mut polled, true) {
+                return std::task::Poll::Ready(());
+            }
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }));
+        assert_eq!(run_next(), 1);
+        assert_eq!(run_next(), 0);
+
+        let _join = scheduler.spawn(async { panic!("expected") });
+        assert_eq!(run_next(), 0);
+
+        // Aborted before its first run.
+        let join = scheduler.spawn(std::future::pending::<()>());
+        join.abort();
+        assert_eq!(run_next(), 0);
+
+        // Aborted by its own run.
+        let abort = std::rc::Rc::new(std::cell::OnceCell::<crate::task::AbortHandle>::new());
+        let join = scheduler.spawn({
+            let abort = abort.clone();
+            std::future::poll_fn(move |_| {
+                abort.get().expect("set before the run").abort();
+                std::task::Poll::<()>::Pending
+            })
+        });
+        assert!(abort.set(join.abort_handle()).is_ok());
+        assert_eq!(run_next(), 0);
+    }
+
+    #[test]
     fn shutdown_drops_queued_tasks_after_unlocking() {
         let remote = RemoteTaskQueue::default();
-        let scheduler = ScheduleHandle {
-            owner: thread::current().id(),
-            remote: remote.clone(),
-        };
+        let scheduler = ScheduleHandle { remote: remote.clone() };
         let (lock_reentered_tx, lock_reentered_rx) = mpsc::channel();
         let (task, join) = new_task(
             LockQueueOnDrop {

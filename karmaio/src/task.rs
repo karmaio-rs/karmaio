@@ -22,6 +22,16 @@ pub(crate) use id::enter as enter_id;
 pub use id::{Id, task_id, try_task_id};
 pub use join::{JoinError, JoinHandle};
 
+/// What one run of a task led to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RunOutcome {
+    /// The future completed, panicked or was cancelled, and is gone. The scheduler
+    /// can release its reference to the task.
+    Finished,
+    /// The future is still pending.
+    Unfinished,
+}
+
 /// Stable identity for a task allocation.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct TaskId(NonNull<Header>);
@@ -52,19 +62,21 @@ impl<S: Schedule> Task<S> {
         self.raw.header()
     }
 
-    /// Run the task.
+    pub(crate) fn id(&self) -> TaskId {
+        TaskId(self.raw.task_ptr())
+    }
+
+    /// Run the task, and report whether that finished it.
     ///
     /// Consumes the `Task` ref-count and transfers ownership of it into the
     /// poll path. The task state machine is responsible for releasing that
     /// ref-count (via `transition_to_idle` / `drop_reference` / `dealloc`).
     /// The `Task` must not drop after `poll` returns, or refs would be double-decremented.
-    pub(crate) fn run(self) -> TaskId {
-        let id = TaskId(self.raw.task_ptr());
+    pub(crate) fn run(self) -> RunOutcome {
         let raw = self.raw;
         // Transfer the ref-count into `poll`; do not run `Drop for Task`.
         std::mem::forget(self);
-        raw.poll();
-        id
+        raw.poll()
     }
 }
 
@@ -105,10 +117,6 @@ impl<S: Schedule> OwnedTask<S> {
 
     pub(crate) fn abort(&self) {
         self.raw.cancel();
-    }
-
-    pub(crate) fn is_finished(&self) -> bool {
-        self.raw.header().state.get_snapshot().is_complete()
     }
 }
 

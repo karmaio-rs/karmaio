@@ -3,6 +3,7 @@ use std::{ptr::NonNull, task::Waker};
 use crate::{
     runtime::Schedule,
     task::{
+        RunOutcome,
         header::Header,
         internal::InternalTask,
         state::{TransitionToCancelled, TransitionToNotified},
@@ -54,7 +55,7 @@ impl RawTask {
     }
 
     /// Safety: mutual exclusion is required to call this function.
-    pub(crate) fn poll(self) {
+    pub(crate) fn poll(self) -> RunOutcome {
         let vtable = self.header().vtable;
         (vtable.poll)(self.task_ptr)
     }

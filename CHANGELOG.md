@@ -7,19 +7,22 @@ During the `0.1.0` alpha series, APIs and behavior may change between prerelease
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+Faster I/O, most of all on Linux. One breaking change, for code that checks for `ENOBUFS`.
+
 ### Added
 
-- `net::tcp::TcpKeepalive` with `set_tcp_keepalive` on `TcpStream` and `TcpSocket`, to choose when TCP keepalive probes are sent.
-- `buf::is_buffer_pool_empty` recognizes a Linux receive that failed because the runtime's buffer pool was empty.
-- `AsFd` (Unix) and `AsSocket` (Windows) for the TCP, UDP and Unix socket types. With them, `socket2::SockRef` can set socket options that Karmaio does not wrap.
+- `TcpKeepalive` and `set_tcp_keepalive` set when TCP keepalive probes are sent.
+- TCP, UDP and Unix sockets implement `AsFd` (Unix) and `AsSocket` (Windows), so they work with `socket2::SockRef`.
+- `buf::is_buffer_pool_empty` recognizes a receive that failed because the Linux buffer pool was empty.
 
 ### Changed
 
-- On Linux, managed and multishot receives that find the buffer pool empty fail with an error of kind `ResourceBusy` instead of the OS error `ENOBUFS`. Code that compared `raw_os_error` with `ENOBUFS` has to call `buf::is_buffer_pool_empty` instead. The runtime still leaves it to the caller what to do then.
-- On Linux, the io_uring instance is set up for a single thread that collects its own completions, so the kernel no longer interrupts it for each one. This helps most with many busy connections. Kernels before 6.0 use the previous setup.
-- Reads, writes and other operations cost less CPU time, most of all inside cancellation scopes and with timers running. Tracking an operation in a scope no longer hashes or allocates, and waking a task or sending a vectored message takes fewer allocations.
-- On Linux, idle connections no longer slow down busy ones. Each turn of the driver used to look at every operation in flight.
-- TLS streams send up to 64 KiB of records in one transport write. Before, every record needed a write of its own.
+- **Breaking:** On Linux, managed and multishot receives no longer return `ENOBUFS` when the buffer pool is empty. Check with `buf::is_buffer_pool_empty` instead.
+- I/O, timers and task wake-ups use less CPU time. On Linux, idle connections no longer slow down busy ones.
+- TLS streams send up to 64 KiB in one transport write, instead of one record at a time.
+- The macros use `syn` 3.
 
 ## [0.2.1] - 2026-12-10
 
@@ -173,7 +176,8 @@ Bug fixes for 0.2.0. One change affects how sockets share ports; see below.
 - Feature-gated filesystem, networking, process, signal, and attribute-macro APIs.
 - Linux io_uring managed-buffer and multishot accept/receive APIs.
 
-[Unreleased]: https://github.com/karmaio-rs/karmaio/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/karmaio-rs/karmaio/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.3.0
 [0.2.1]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.2.1
 [0.2.0]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.2.0
 [0.1.1]: https://github.com/karmaio-rs/karmaio/releases/tag/v0.1.1

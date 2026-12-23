@@ -55,7 +55,7 @@ More examples are in [`examples/`](https://github.com/karmaio-rs/karmaio/tree/ma
 
 ```toml
 [dependencies]
-karmaio = { version = "0.2", features = ["macros", "net"] }
+karmaio = { version = "0.3", features = ["macros", "net"] }
 ```
 
 Nothing is enabled by default. Turn on what you need, or use `full` for everything.

@@ -31,7 +31,7 @@ work natively, and karmaio uses them on Linux and Windows, with kqueue on macOS 
 
 ```toml
 [dependencies]
-karmaio = { version = "0.2", features = ["macros", "net"] }
+karmaio = { version = "0.3", features = ["macros", "net"] }
 ```
 
 ```rust

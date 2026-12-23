@@ -109,12 +109,7 @@ unsafe impl UringOperation for RecvFromManaged {
     fn complete(mut self, completion: Completion) -> Self::Output {
         let n = match completion.result {
             Ok(n) => n as usize,
-            Err(err) => {
-                if let Some(bid) = io_uring::cqueue::buffer_select(completion.flags) {
-                    self.pool.recycle_selected(bid);
-                }
-                return Err(err);
-            }
+            Err(err) => return Err(self.pool.receive_failed(err, completion.flags)),
         };
 
         let mut buf = completed_buffer(&self.pool, completion.flags, n)?;

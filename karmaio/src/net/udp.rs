@@ -207,7 +207,8 @@ impl UdpSocket {
     ///
     /// The returned [`RecvDatagram::buffer`] is a **lease**: drop or release it
     /// promptly. Holding many leases without
-    /// recycling can exhaust the pool and fail later receives with `ENOBUFS`.
+    /// recycling can exhaust the pool and fail later receives, see
+    /// [`is_buffer_pool_empty`](crate::buf::is_buffer_pool_empty).
     ///
     /// Requires Linux 6.12+ (karmaio does not probe the kernel version).
     #[cfg(target_os = "linux")]
@@ -220,8 +221,8 @@ impl UdpSocket {
     ///
     /// Intended for **connected** UDP. See
     /// [`TcpStream::recv_multi`](crate::net::tcp::TcpStream::recv_multi) for end
-    /// conditions, lazy submission, cancellation, and buffer lease / `ENOBUFS`
-    /// guidance.
+    /// conditions, lazy submission, cancellation, and buffer lease /
+    /// empty-pool guidance.
     ///
     /// Requires Linux 6.12+ (karmaio does not probe the kernel version).
     #[cfg(target_os = "linux")]
@@ -239,7 +240,8 @@ impl UdpSocket {
     /// `len == 0` uses the full pool buffer size.
     ///
     /// The returned payload buffer is a lease; release it promptly to avoid
-    /// pool exhaustion (`ENOBUFS`).
+    /// pool exhaustion, see
+    /// [`is_buffer_pool_empty`](crate::buf::is_buffer_pool_empty).
     ///
     /// Requires Linux 6.12+ (karmaio does not probe the kernel version).
     #[cfg(target_os = "linux")]
@@ -252,7 +254,7 @@ impl UdpSocket {
     ///
     /// Each item is a [`RecvDatagram`]. Same end conditions as
     /// [`recv_multi`](Self::recv_multi): lazy submission, no auto-rearm;
-    /// recycle leases to avoid `ENOBUFS`.
+    /// recycle leases so that the pool does not run empty.
     ///
     /// Requires Linux 6.12+ (karmaio does not probe the kernel version).
     #[cfg(target_os = "linux")]

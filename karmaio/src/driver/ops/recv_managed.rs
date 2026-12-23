@@ -30,7 +30,7 @@ impl Op<RecvManaged> {
     /// On success returns `Some(buf)` with initialized length set to the number
     /// of bytes received. `Ok(None)` means stream EOF; zero-length datagrams
     /// return an empty buffer. Errors
-    /// (including `ENOBUFS` when the pool is empty) return without a buffer
+    /// (including an empty pool) return without a buffer
     /// lease; any kernel-selected buffer is returned to the pool on failure
     /// paths that still carry a buffer id.
     pub(crate) fn recv_managed(io_handle: &SharedIoHandle<socket2::Socket>, len: usize) -> io::Result<Op<RecvManaged>> {
@@ -66,14 +66,7 @@ unsafe impl UringOperation for RecvManaged {
     fn complete(self, completion: Completion) -> Self::Output {
         let n = match completion.result {
             Ok(n) => n as usize,
-            Err(err) => {
-                // If the kernel still selected a buffer, return it so the pool
-                // does not permanently lose a slot.
-                if let Some(bid) = io_uring::cqueue::buffer_select(completion.flags) {
-                    self.pool.recycle_selected(bid);
-                }
-                return Err(err);
-            }
+            Err(err) => return Err(self.pool.receive_failed(err, completion.flags)),
         };
 
         let Some(bid) = io_uring::cqueue::buffer_select(completion.flags) else {

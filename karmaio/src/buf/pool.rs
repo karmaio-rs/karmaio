@@ -14,13 +14,20 @@
 //!   and refills the slot with a new buffer. The result is ordinary memory
 //!   that can be held, sent, or kept past the runtime without starving it.
 //! - You do **not** own the underlying allocation in the usual sense; holding
-//!   many leases without recycling will exhaust the pool (`ENOBUFS` on
-//!   managed / multishot receives).
+//!   many leases without recycling will exhaust the pool.
+//!
+//! # An empty pool
+//!
+//! A managed or multishot receive that finds no buffer fails with an error that
+//! [`is_buffer_pool_empty`] recognizes. The runtime does not wait for a buffer or
+//! allocate another one: what to do next is up to the caller. No input is lost.
+//! It stays in the socket, so the caller can recycle leases and receive again, or
+//! read into a buffer of its own.
 //!
 //! # Buffer leak / starvation risks
 //!
 //! - **Hold times:** every outstanding [`PooledBuf`] is one buffer the
-//!   kernel cannot select. Multishot recv ends with `ENOBUFS` when the ring
+//!   kernel cannot select. Multishot recv ends with an error when the ring
 //!   is empty; recycle promptly after parsing. The pool is runtime-global, so
 //!   one slow socket can starve unrelated sockets on the same runtime.
 //! - **Cancel / drop paths:** the runtime returns undelivered selected
@@ -50,6 +57,31 @@ use io_uring::{IoUring, types::BufRingEntry};
 
 use crate::buf::{IoBuf, IoBufMut, SetLen};
 
+/// Marks the error of a receive that found no free buffer in the runtime's pool.
+///
+/// It is the payload of an [`io::Error`] of kind [`io::ErrorKind::ResourceBusy`],
+/// which has other causes too. Callers use [`is_buffer_pool_empty`].
+#[derive(Debug)]
+struct BufferPoolEmpty;
+
+impl fmt::Display for BufferPoolEmpty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the receive buffer pool is empty")
+    }
+}
+
+impl std::error::Error for BufferPoolEmpty {}
+
+/// Returns true when a managed or multishot receive failed because the
+/// runtime's buffer pool was empty. The error's kind,
+/// [`io::ErrorKind::ResourceBusy`], has other causes too.
+///
+/// The input is still in the socket. Drop or release [`PooledBuf`] leases and
+/// receive again, or read into a buffer of your own.
+pub fn is_buffer_pool_empty(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<BufferPoolEmpty>())
+}
+
 /// Buffer group id registered with the driver's io_uring instance.
 pub(crate) const BUFFER_GROUP_ID: u16 = 1;
 /// Maximum number of entries accepted by an io_uring provided-buffer ring.
@@ -67,8 +99,8 @@ pub(crate) struct BufferPool {
 /// One leased buffer from the runtime's io_uring provided-buffer pool.
 ///
 /// Dropping the value (or calling [`release`](Self::release)) recycles its slot.
-/// Holding many leases can exhaust the pool and make managed receives fail with
-/// `ENOBUFS`. Implements [`IoBuf`] / [`IoBufMut`] so leases can be passed to
+/// Holding many leases can exhaust the pool and make managed receives fail, see
+/// [`is_buffer_pool_empty`]. Implements [`IoBuf`] / [`IoBufMut`] so leases can be passed to
 /// write paths and codecs that already accept those traits.
 pub struct PooledBuf {
     /// Weak handle of the pool used for recycle on drop.
@@ -467,6 +499,18 @@ impl BufferPool {
         };
         shared.reset(buffer_id, ptr);
         Ok(true)
+    }
+
+    /// Puts back the buffer that the kernel may have selected for a failed receive,
+    /// and returns the error for the caller, which names an empty pool.
+    pub(crate) fn receive_failed(&self, error: io::Error, completion_flags: u32) -> io::Error {
+        if let Some(buffer_id) = io_uring::cqueue::buffer_select(completion_flags) {
+            self.recycle_selected(buffer_id);
+        }
+        if error.raw_os_error() != Some(libc::ENOBUFS) {
+            return error;
+        }
+        io::Error::new(io::ErrorKind::ResourceBusy, BufferPoolEmpty)
     }
 
     /// Recycle a kernel-selected buffer and flag ownership violations in debug builds.

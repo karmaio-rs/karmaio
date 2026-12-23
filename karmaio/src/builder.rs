@@ -164,9 +164,11 @@ impl RuntimeBuilder {
     /// up to a power of two when the pool is first created. The maximum is
     /// `32768`, as required by the kernel. Defaults to `64`.
     ///
-    /// Holding many outstanding `PooledBuf` leases without
-    /// recycling them can exhaust this pool and end multishot receives with
-    /// `ENOBUFS`. Prefer smaller hold times or a larger pool under load.
+    /// The pool never grows by itself. Every receive that waits for data needs a
+    /// free buffer when the data arrives, and every `PooledBuf` lease keeps one.
+    /// With none left, managed receives fail and multishot receives end with an
+    /// error that `karmaio::buf::is_buffer_pool_empty` recognizes. Choose a size for
+    /// the number of connections that receive at the same time.
     ///
     /// Ignored on non-Linux targets.
     #[must_use]

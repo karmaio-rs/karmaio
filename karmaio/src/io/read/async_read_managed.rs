@@ -13,7 +13,10 @@ use std::io;
 ///
 /// Returned buffers are **leases**. Drop or explicitly release them promptly so
 /// the pool can reuse slots. Holding many leases without recycling can exhaust
-/// the pool and cause later receives to fail with `ENOBUFS`.
+/// the pool and cause later receives to fail. On Linux,
+/// `karmaio::buf::is_buffer_pool_empty` recognizes that error. The input is still
+/// there then, so the caller can recycle leases and receive again, or read into a
+/// buffer of its own.
 ///
 /// # Platform
 ///

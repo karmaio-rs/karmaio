@@ -30,10 +30,10 @@ pub use io_vec_buf::IoVectoredBuf;
 pub use io_vec_buf_iter::VectoredBufIterator;
 pub use io_vec_buf_mut::IoVectoredBufMut;
 #[cfg(target_os = "linux")]
-#[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
-pub use pool::PooledBuf;
-#[cfg(target_os = "linux")]
 pub(crate) use pool::{BufferPool, BufferPoolRoot, MAX_BUFFER_RING_ENTRIES};
+#[cfg(target_os = "linux")]
+#[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
+pub use pool::{PooledBuf, is_buffer_pool_empty};
 pub use slice::{Slice, VectoredSlice, VectoredSliceMut};
 pub use uninit_slice::UninitSlice;
 

@@ -24,7 +24,7 @@ impl MultiOp<RecvMulti> {
     ///
     /// Each successful completion yields one [`PooledBuf`]. The stream ends
     /// when the kernel posts a final CQE without `IORING_CQE_F_MORE` (including
-    /// after `ENOBUFS` / errors). Dropping the stream cancels the request and
+    /// after errors, such as an empty pool). Dropping the stream cancels the request and
     /// recycles any undelivered selected buffers.
     ///
     /// There is **no auto-rearm**: call this again after recycling buffers if
@@ -34,7 +34,7 @@ impl MultiOp<RecvMulti> {
     ///
     /// Each item is a pool **lease**. Drop or [`PooledBuf::release`] it
     /// promptly. Holding every pool buffer without recycle will exhaust the
-    /// ring and end the stream with `ENOBUFS`.
+    /// ring and end the stream with an error, see [`crate::buf::is_buffer_pool_empty`].
     pub(crate) fn recv_multi(io_handle: &SharedIoHandle<socket2::Socket>) -> io::Result<Self> {
         let pool = CURRENT_DRIVER.with(|h| h.upgrade().expect("Not in a runtime context").buffer_pool())?;
         let buffer_group = pool.buffer_group()?;
@@ -88,13 +88,7 @@ unsafe impl UringMultishotOperation for RecvMulti {
                     buf.ok_or_else(|| io::Error::other("multishot recv completed without a buffer id"))
                 }))
             }
-            Err(err) => {
-                // Return selected buffer to the pool on error (e.g. ENOBUFS).
-                if let Some(bid) = io_uring::cqueue::buffer_select(completion.flags) {
-                    self.pool.recycle_selected(bid);
-                }
-                Some(Err(err))
-            }
+            Err(err) => Some(Err(self.pool.receive_failed(err, completion.flags))),
         }
     }
 

@@ -163,7 +163,8 @@ impl TcpStream {
     ///
     /// The returned [`PooledBuf`] is a **lease**: drop or
     /// [`PooledBuf::release`] it promptly. Holding many leases without
-    /// recycling can exhaust the pool and fail later receives with `ENOBUFS`.
+    /// recycling can exhaust the pool and fail later receives, see
+    /// [`is_buffer_pool_empty`](crate::buf::is_buffer_pool_empty).
     ///
     /// Requires Linux 6.12+ (karmaio does not probe the kernel version).
     #[cfg(target_os = "linux")]
@@ -175,8 +176,8 @@ impl TcpStream {
     /// Multishot receive stream of runtime-provided buffers (Linux only).
     ///
     /// One submission produces many completions until the kernel ends the
-    /// request (final CQE without `MORE`), including on `ENOBUFS` when the
-    /// pool is empty. There is **no auto-rearm**: call again after recycling
+    /// request (final CQE without `MORE`), including when the pool is
+    /// empty. There is **no auto-rearm**: call again after recycling
     /// outstanding [`PooledBuf`] leases if you need more data.
     /// Submission is deferred until the first [`Stream::next`] poll, allowing
     /// the stream to be wrapped with [`crate::stream::StreamExt::with_cancellation`].
@@ -184,7 +185,9 @@ impl TcpStream {
     /// request retroactively.
     ///
     /// Each item is a pool **lease**. Drop or [`PooledBuf::release`] promptly;
-    /// holding every buffer without recycle is the usual cause of `ENOBUFS`.
+    /// holding every buffer without recycle is the usual cause of an
+    /// empty pool. [`is_buffer_pool_empty`](crate::buf::is_buffer_pool_empty)
+    /// recognizes the error.
     /// Each completion may use the full configured pool-buffer capacity.
     ///
     /// Requires Linux 6.12+ (karmaio does not probe the kernel version).

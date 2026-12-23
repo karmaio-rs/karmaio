@@ -12,14 +12,15 @@ use std::io;
 /// # Ending and re-arm
 ///
 /// The stream ends when the kernel finishes the multishot request (final CQE
-/// without `IORING_CQE_F_MORE`), including error completions such as `ENOBUFS`.
+/// without `IORING_CQE_F_MORE`), including error completions such as an empty
+/// buffer pool.
 /// Implementations do **not** auto-rearm; call [`read_multi`](Self::read_multi)
 /// again after recycling outstanding buffer leases if more data is expected.
 ///
 /// # Buffer ownership
 ///
 /// Each item is a pool lease. Drop or release buffers promptly. Exhausting the
-/// pool without recycle is a common cause of `ENOBUFS` and a short stream.
+/// pool without recycle is a common cause of an empty pool and a short stream.
 /// Implementations may defer kernel submission until the first
 /// [`Stream::next`] poll so the stream can be wrapped in a cancellation scope.
 /// Wrap before that first poll; wrapping after submission does not attach the

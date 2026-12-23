@@ -272,7 +272,7 @@ impl Socket {
     /// Multishot receive stream into runtime pool buffers (Linux only).
     ///
     /// See [`crate::buf::PooledBuf`] for lease ownership and pool starvation
-    /// risks. No auto-rearm: when the stream ends (including on `ENOBUFS`),
+    /// risks. No auto-rearm: when the stream ends (including when the pool is empty),
     /// call again after recycling leases.
     #[cfg(target_os = "linux")]
     pub(crate) fn recv_multi(&self) -> Result<MultiOp<crate::driver::ops::recv_multi::RecvMulti>> {

@@ -8,7 +8,8 @@
 //!
 //! Each `recv_multi` item is a **lease** on a pool buffer. This example releases
 //! the lease after echoing. Holding many leases without recycle can exhaust the
-//! pool and end the stream with `ENOBUFS`.
+//! pool and end the stream with an error, see
+//! [`is_buffer_pool_empty`](karmaio::buf::is_buffer_pool_empty).
 //!
 //! Requires **Linux 6.12+**. Multishot requests are **not** auto-rearmed.
 //!
@@ -69,7 +70,7 @@ async fn main() -> std::io::Result<()> {
                         }
                     }
                     Err(e) => {
-                        // Includes ENOBUFS when the pool is exhausted.
+                        // Includes an empty pool, see `karmaio::buf::is_buffer_pool_empty`.
                         eprintln!("recv_multi error from {peer}: {e}");
                         return;
                     }

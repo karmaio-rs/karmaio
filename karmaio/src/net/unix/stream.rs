@@ -111,7 +111,8 @@ impl UnixStream {
     ///
     /// The returned [`PooledBuf`] is a **lease**: drop or
     /// [`PooledBuf::release`] it promptly. Holding many leases without
-    /// recycling can exhaust the pool and fail later receives with `ENOBUFS`.
+    /// recycling can exhaust the pool and fail later receives, see
+    /// [`is_buffer_pool_empty`](crate::buf::is_buffer_pool_empty).
     ///
     /// Requires Linux 6.12+ (karmaio does not probe the kernel version).
     #[cfg(target_os = "linux")]
@@ -124,7 +125,7 @@ impl UnixStream {
     ///
     /// See [`TcpStream::recv_multi`](crate::net::tcp::TcpStream::recv_multi)
     /// for lazy submission, cancellation, end conditions, lease ownership,
-    /// and `ENOBUFS` guidance.
+    /// and empty-pool guidance.
     ///
     /// Requires Linux 6.12+ (karmaio does not probe the kernel version).
     #[cfg(target_os = "linux")]

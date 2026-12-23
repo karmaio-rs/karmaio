@@ -134,12 +134,7 @@ unsafe impl UringMultishotOperation for RecvFromMulti {
     fn complete_item(&mut self, completion: Completion) -> Option<Self::Item> {
         Some(match completion.result {
             Ok(_) => parse_item(&self.pool, &self.msghdr, &completion),
-            Err(err) => {
-                if let Some(bid) = io_uring::cqueue::buffer_select(completion.flags) {
-                    self.pool.recycle_selected(bid);
-                }
-                Err(err)
-            }
+            Err(err) => Err(self.pool.receive_failed(err, completion.flags)),
         })
     }
 

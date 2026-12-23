@@ -8,6 +8,10 @@ pub(crate) mod attached_handle;
 // Typed shared OS-resource handle (`SharedIoHandle<T>`); always required by the driver.
 pub(crate) mod io_handle;
 
+// Inline-first `iovec` arrays for vectored socket operations.
+#[cfg(all(feature = "net", unix))]
+pub(crate) mod iovecs;
+
 // Low-level socket wrapper used by `net`.
 #[cfg(feature = "net")]
 pub(crate) mod socket;

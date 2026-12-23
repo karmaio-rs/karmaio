@@ -15,6 +15,8 @@ use crate::driver::backends::iouring::{Submission as UringSubmission, UringOpera
 ))]
 use crate::driver::backends::kqueue::{KqueueAttempt, KqueueOperation};
 
+#[cfg(unix)]
+use crate::driver::helpers::iovecs::IoVecs;
 use crate::{
     buf::{BufResult, IoVectoredBufMut},
     driver::{
@@ -30,9 +32,9 @@ pub(crate) struct RecvMsg<V: IoVectoredBufMut> {
     socket_addr: Box<SockAddr>,
     pub(crate) bufs: V,
     #[cfg(unix)]
-    iovs: Vec<libc::iovec>,
+    iovs: IoVecs,
     #[cfg(unix)]
-    msghdr: Box<libc::msghdr>,
+    msghdr: libc::msghdr,
     #[cfg(windows)]
     wsa_bufs: Vec<windows_sys::Win32::Networking::WinSock::WSABUF>,
     #[cfg(windows)]
@@ -52,9 +54,10 @@ impl<V: IoVectoredBufMut> Op<RecvMsg<V>> {
             socket_addr: Box::new(unsafe { SockAddr::try_init(|_, _| Ok(())).expect("sockaddr init cannot fail").1 }),
             bufs,
             #[cfg(unix)]
-            iovs: Vec::new(),
+            iovs: IoVecs::new(),
             #[cfg(unix)]
-            msghdr: Box::new(unsafe { std::mem::zeroed() }),
+            // Safety: all-zero bytes are a valid `msghdr` with null pointers.
+            msghdr: unsafe { std::mem::zeroed() },
             #[cfg(windows)]
             wsa_bufs: Vec::new(),
             #[cfg(windows)]
@@ -74,16 +77,15 @@ impl<V: IoVectoredBufMut> Op<RecvMsg<V>> {
 impl<V: IoVectoredBufMut> RecvMsg<V> {
     #[cfg(unix)]
     fn rebuild_message(&mut self) {
-        self.iovs = self
-            .bufs
-            .iter_uninit_slice()
-            .map(|buf| libc::iovec {
-                iov_base: buf.as_mut_ptr().cast(),
-                iov_len: buf.len(),
-            })
-            .collect();
-        self.msghdr.msg_iov = self.iovs.as_mut_ptr();
-        self.msghdr.msg_iovlen = self.iovs.len() as _;
+        // The payload is boxed before submission, so these pointers into it
+        // stay valid until the operation completes.
+        let iovs = self.iovs.fill(
+            self.bufs
+                .iter_uninit_slice()
+                .map(|buf| (buf.as_mut_ptr().cast(), buf.len())),
+        );
+        self.msghdr.msg_iov = iovs.as_mut_ptr();
+        self.msghdr.msg_iovlen = iovs.len() as _;
         self.msghdr.msg_name = self.socket_addr.as_ptr() as *mut _;
         self.msghdr.msg_namelen = self.socket_addr.len();
     }
@@ -149,7 +151,7 @@ unsafe impl<V: IoVectoredBufMut> UringOperation for RecvMsg<V> {
         use io_uring::{opcode, types};
 
         self.rebuild_message();
-        opcode::RecvMsg::new(types::Fd(self.io_handle.raw_fd()), self.msghdr.as_mut()).build()
+        opcode::RecvMsg::new(types::Fd(self.io_handle.raw_fd()), &mut self.msghdr).build()
     }
 
     fn complete(self, completion: Completion) -> Self::Output {
@@ -172,7 +174,7 @@ impl<V: IoVectoredBufMut> KqueueOperation for RecvMsg<V> {
         kqueue_syscall_submit!(
             self.io_handle.raw_fd(),
             crate::driver::backends::kqueue::Direction::Read,
-            { kqueue_syscall!(libc::recvmsg(self.io_handle.raw_fd(), self.msghdr.as_mut(), 0,)) }
+            { kqueue_syscall!(libc::recvmsg(self.io_handle.raw_fd(), &mut self.msghdr, 0,)) }
         )
     }
 
